@@ -93,22 +93,29 @@ def validate_script(
     common_dir = Path(common_dir)
 
     common_version = _load_common_version(common_dir)
-    site_id, site_version = _load_site_version(site_dir)
-    policy = _load_json(common_dir / "config" / "script_policy.json")
-    macro_policy = _load_json(site_dir / "script_authoring" / "config" / "macro_policy.json")
-    zone_policy = _load_json(site_dir / "script_authoring" / "config" / "zone_policy.json")
-    path_policy = _load_json(site_dir / "script_authoring" / "config" / "path_policy.json")
-    safety_policy = _load_json(site_dir / "script_authoring" / "config" / "safety_policy.json")
-    ap_roster = _load_json(site_dir / "script_authoring" / "config" / "ap_roster.json")
-
     if prepared_manifest is None:
         from single_csv_authoring import checker_manifest
         prepared_manifest = checker_manifest(script_csv.read_bytes())
+    needs_geometry = any(p.get("pose_required", True) for p in prepared_manifest["initial_positions"])
+    needs_geometry |= any(c["category"].lower() == "mobility" or c["action"].startswith("mobility.")
+                          for c in prepared_manifest["commands"])
+    version_file = site_dir / "script_authoring" / "VERSION.json"
+    site_id, site_version = (_load_site_version(site_dir) if version_file.exists() or needs_geometry
+                             else (site_dir.name, "not_applicable_no_mobility"))
+    policy = _load_json(common_dir / "config" / "script_policy.json")
+    def geometry_config(name):
+        return _load_json(site_dir / "script_authoring" / "config" / name) if needs_geometry else {}
+    macro_policy = geometry_config("macro_policy.json")
+    zone_policy = geometry_config("zone_policy.json")
+    path_policy = geometry_config("path_policy.json")
+    safety_policy = geometry_config("safety_policy.json")
+    ap_file = site_dir / "script_authoring" / "config" / "ap_roster.json"
+    ap_roster = _load_json(ap_file) if ap_file.exists() else {"aps": []}
     from checker.script_model import ScriptRow, InitialPose
     source_rows = [ScriptRow(c["row_number"],c["scanner"],c["t_offset_sec"],c["category"].lower(),c["action"],c["args"])
                    for c in prepared_manifest["commands"]]
     initial_poses = {p["scanner"]: InitialPose(p["row_number"],p["scanner"],p["x_m"],p["y_m"],p["heading_deg"],.3,10)
-                     for p in prepared_manifest["initial_positions"]}
+                     for p in prepared_manifest["initial_positions"] if p.get("pose_required", True) and p["x_m"] is not None}
     from single_csv_authoring import reminder_issues
     issues, pose_issues = reminder_issues(prepared_manifest, macro_policy), []
     issues.extend(pose_issues)
@@ -126,8 +133,10 @@ def validate_script(
         for item in (ap_roster.get("aps", []) or [])
         if isinstance(item, dict) and str(item.get("scanner", "")).strip()
     }
-    issues.extend(check_device_targets(rows, set(initial_poses), ap_scanners))
-    issues.extend(check_traffic_sessions(rows, initial_poses))
+    ap_scanners.update(prepared_manifest.get("validated_ap_scanners", []))
+    roster = {p["scanner"]: p for p in prepared_manifest["initial_positions"]}
+    issues.extend(check_device_targets(rows, set(roster), ap_scanners))
+    issues.extend(check_traffic_sessions(rows, roster))
     prepared_single_csv = prepared_manifest is not None and prepared_manifest.get("schema_version") == "experiment_csv_v2"
     if prepared_single_csv:
         from checker.initialization_rules import check_prepared_mobility_sequence
@@ -139,7 +148,7 @@ def validate_script(
     # pose-dependent checks. This avoids duplicate/confusing messages such as
     # "missing intended initial pose for robot X" when the real problem is a bad
     # file path or wrong CSV type.
-    if not _has_initial_pose_file_blocking_error(pose_issues):
+    if needs_geometry and not _has_initial_pose_file_blocking_error(pose_issues):
         issues.extend(check_initial_poses_exist(rows, initial_poses))
         issues.extend(check_max_single_mobility_move_distance(rows, initial_poses, policy, macro_policy))
         issues.extend(check_macro_and_bump_rules(rows, initial_poses, macro_policy))
@@ -147,7 +156,8 @@ def validate_script(
 
     if not prepared_single_csv:
         issues.extend(check_first_move_after_report_location_spacing(rows, policy))
-    issues.extend(check_global_moving_command_spacing(rows, policy, initial_poses, macro_policy))
+    if needs_geometry:
+        issues.extend(check_global_moving_command_spacing(rows, policy, initial_poses, macro_policy))
 
     ok = not any(x.get("level") == "error" for x in issues)
 

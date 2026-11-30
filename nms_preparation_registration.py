@@ -12,9 +12,12 @@ from fastapi import HTTPException
 
 def validate(raw, poses_raw, root, site_id):
     from experiment_csv import parse_registration_csv
-    from preferred_direction_helper import lookup_preferred_direction
-    manifest=parse_registration_csv(raw,poses_raw)
-    for pose in manifest["initial_positions"]:
+    from nms_preparation_policy import apply_policy, mobility_positions
+    manifest=apply_policy(parse_registration_csv(raw,poses_raw))
+    positions=mobility_positions(manifest)
+    if positions:
+        from preferred_direction_helper import lookup_preferred_direction
+    for pose in positions:
         result=lookup_preferred_direction(x_m=pose["x_m"],y_m=pose["y_m"])
         if not result.get("ok"):
             raise ValueError("No preferred heading at initial position of "+pose["scanner"])
@@ -38,13 +41,16 @@ def validate(raw, poses_raw, root, site_id):
 def planned_poses_csv(manifest):
     f=io.StringIO(newline="");w=csv.writer(f)
     w.writerow(["scanner","intended_x_m","intended_y_m","intended_heading_deg","position_tolerance_m","heading_tolerance_deg"])
-    for p in manifest["initial_positions"]:w.writerow([p["scanner"],p["x_m"],p["y_m"],p["heading_deg"],.3,10])
+    from nms_preparation_policy import mobility_positions
+    for p in mobility_positions(manifest):w.writerow([p["scanner"],p["x_m"],p["y_m"],p["heading_deg"],.3,10])
     return f.getvalue().encode("utf-8")
 
 
 def compile_operations(manifest,start,identity):
     """Same three queue formats as existing enqueue helpers, compiled without writes."""
     import config,utility,m4Commands
+    from nms_preparation_policy import check_policy_unchanged
+    check_policy_unchanged(manifest)
     from datetime import timedelta
     ops=[]
     for c in sorted(manifest["commands"],key=lambda x:(x["t_offset_sec"],x["row_number"])):
@@ -92,7 +98,11 @@ async def register(csv_file,initial_poses_file,session_id):
     except ValueError as e:raise HTTPException(422,str(e)) from e
     names=sorted({c["scanner"] for c in manifest["commands"]}|{p["scanner"] for p in manifest["initial_positions"]})
     for name in names:m4Commands.m1Registry.require_whitelisted(name)
-    routes,preview=await asyncio.to_thread(m4Commands._registration_route_previews,raw,planned_poses_csv(manifest))
+    from nms_preparation_policy import mobility_positions
+    if mobility_positions(manifest):
+        routes,preview=await asyncio.to_thread(m4Commands._registration_route_previews,raw,planned_poses_csv(manifest))
+    else:
+        routes,preview=[],dict(status="not_applicable",png_count=0,reason="No mobility preparation or commands")
     lock=completion.lifecycle_lock()
     if not lock.acquire(blocking=False):raise HTTPException(409,"Experiment lifecycle is busy")
     try:
@@ -113,7 +123,7 @@ async def register(csv_file,initial_poses_file,session_id):
             registry=dict(lab_id=fields["lab_id"],experiment_id=fields["experiment_id"],session_id=fields["session_id"],
                           registration_uid=uid,registered_at=now,start_at="",end_at="",state="preparing",
                           command_count=str(fields["command_count"]),time_format=config.TIME_FMT,
-                          mobility_scanners_json=json.dumps([p["scanner"] for p in manifest["initial_positions"]]))
+                          mobility_scanners_json=json.dumps([p["scanner"] for p in mobility_positions(manifest)]))
             store.activate(uid,manifest,config.KEY_EXPERIMENT_REGISTRY,registry,now)
             # The durable gate is now held. The worker clears old queues before
             # any attempt, including recovery from a crash just after activation.

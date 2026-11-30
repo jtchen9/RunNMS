@@ -24,7 +24,26 @@ async def check_targets(names, t0=None, *, preparation_uid=None, owns_attempt=No
     deadline = time.monotonic() + budget
     if not r.ping():
         raise HTTPException(503, "Startup failed: Redis unavailable")
+    from nms_preparation_policy import pose_required
     robots, statuses, pending = [], {}, {}
+    async def require_poll(name):
+        # Recent reporting alone does not establish that command polling works.
+        end = min(deadline, time.monotonic() + 30)
+        while True:
+            if owns_attempt is not None and not owns_attempt():
+                raise HTTPException(409, "Preparation cancelled")
+            meta = r.hgetall(config.key_scanner_meta(name))
+            try:
+                current = utility.parse_local_dt(utility.local_ts())
+                ages = [(current-utility.parse_local_dt(meta[k])).total_seconds() for k in ("last_seen", "last_poll")]
+                fresh = all(0 <= a <= 30 for a in ages)
+            except (KeyError, TypeError, ValueError):
+                fresh = False
+            if fresh and meta.get("registration_status") not in {"pending", "failed"}:
+                return
+            if time.monotonic() >= end:
+                raise HTTPException(409, f"Startup: {name} not polling or registration incomplete")
+            await asyncio.sleep(.25)
     for name in sorted(set(names)):
         meta = r.hgetall(config.key_scanner_meta(name))
         try:
@@ -35,7 +54,11 @@ async def check_targets(names, t0=None, *, preparation_uid=None, owns_attempt=No
         if age is None or not 0 <= age <= 30 or kind not in ('robot', 'ap'):
             raise HTTPException(409, f"Startup: {name} offline, stale or unknown")
         if kind == 'robot':
-            robots.append(name)
+            if pose_required(name):
+                robots.append(name)
+            else:
+                await require_poll(name)
+                statuses[name] = 'connected and polling; mobility checks not required'
         else:
             statuses[name] = 'connected'
     try:

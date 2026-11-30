@@ -81,12 +81,18 @@ def reminder_issues(manifest,macro_policy):
 def planned_poses_bytes(manifest):
     """Internal adapter for the existing route renderer, never a user upload."""
     rows=[['scanner','intended_x_m','intended_y_m','intended_heading_deg']]
-    rows += [[p['scanner'],p['x_m'],p['y_m'],0] for p in manifest['initial_positions']]
+    rows += [[p['scanner'],p['x_m'],p['y_m'],0] for p in manifest['initial_positions'] if p.get('pose_required', p['x_m'] is not None) and p['x_m'] is not None]
     return _write(rows)
 
 def checker_manifest(raw):
     m=parse_registration_csv(raw)
     # Absolute moves and crossing macros do not use an operator's initial heading.
     # Placeholder is for the existing static geometry model, not a measured pose.
-    for p in m['initial_positions']:p['heading_deg']=0.
+    mobility = {c['scanner'] for c in m['commands']
+                if c['category'].lower() == 'mobility' or c['action'].startswith('mobility.')}
+    for p in m['initial_positions']:
+        p['heading_deg']=0.
+        # Offline authoring has no authority over the whitelist. Registration
+        # replaces this inferred requirement using the authoritative NMS flag.
+        p['pose_required']=p['scanner'] in mobility
     return m

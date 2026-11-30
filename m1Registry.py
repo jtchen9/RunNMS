@@ -179,7 +179,7 @@ def _activate_mobility_after_registration(scanner: str, loc: Dict[str, Any], now
     _set_state(scanner, S0_IDLE, "registration pose solved")
 
 
-def _mark_mobility_not_ready(scanner: str, reason: str) -> None:
+def _mark_mobility_not_ready(scanner: str, reason: str, *, stop_experiment: bool = True) -> None:
     utility._hset_many(
         key_state(scanner),
         {
@@ -187,8 +187,8 @@ def _mark_mobility_not_ready(scanner: str, reason: str) -> None:
             "mobility_ready_reason": str(reason or "")[:300],
             "need_location_retry": "false",
             "robot_safety_state": "UNSAFE_STOP",
-            "stop_experiment": "true",
-            "stop_reason": str(reason or "")[:300],
+            "stop_experiment": "true" if stop_experiment else "false",
+            "stop_reason": str(reason or "")[:300] if stop_experiment else "",
         },
     )
     _set_state(scanner, S7_STOPPED, reason)
@@ -212,7 +212,7 @@ def _process_registration_mobility(scanner: str, wmeta: Dict[str, Any], req: Reg
     if not pose_required:
         if isinstance(loc_result, dict):
             _save_registration_mobility_report(scanner, loc_result, now)
-        _mark_mobility_not_ready(scanner, "pose waived at registration")
+        _mark_mobility_not_ready(scanner, "pose waived at registration", stop_experiment=False)
         return {
             "mobility_ready": False,
             "mobility_state": S7_STOPPED,

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from nms_preparation_delivery import Delivery,Web,Conflict
 from nms_preparation_lifecycle import Lifecycle
 from nms_preparation_gate import ACTIVITY,OWNER,active,prefix
+from nms_preparation_policy import mobility_positions, check_policy_unchanged
 
 _log=logging.getLogger(__name__)
 _loop=None
@@ -63,7 +64,7 @@ def freeze(doc):
     # Caller has already persisted retry/cancellation and revoked the token.
     # Serialization waits for current callback code to leave before timer cleanup.
     with ACTIVITY:
-        for p in doc["runtime"]["manifest"]["initial_positions"]:
+        for p in mobility_positions(doc["runtime"]["manifest"]):
             state._cancel_runtime_timers(p["scanner"])
 
 
@@ -72,14 +73,20 @@ def reset(doc):
     from m8mobility_state_store import key_state,key_pose,_save_stop
     with ACTIVITY:
         if not quiescent(doc):raise Conflict("Wait for fresh post-freeze polls before reset")
-        m8mobility._ensure_mobility_assets_ready()
+        positions = mobility_positions(doc["runtime"]["manifest"])
+        if positions:
+            m8mobility._ensure_mobility_assets_ready()
         config.r.set(getattr(config,"KEY_MOBILITY_STATE_MACHINE_TEST_ENABLED",
                              config.KEY_PREFIX+"debug:mobility_state_machine_test_enabled"),"false")
-        for p in doc["runtime"]["manifest"]["initial_positions"]:
+        for p in positions:
             scanner=p["scanner"]
             m8mobility.manual_resume(scanner)
             config.r.hdel(key_state(scanner),"preparation_scope","preparation_baseline_report_json")
             config.r.hdel(key_pose(scanner),"preparation_evidence_json")
+        for p in doc["runtime"]["manifest"]["initial_positions"]:
+            if p.get("pose_required", True):continue
+            # Retain mobility_ready=false/S7. A waived pose is not an experiment failure.
+            config.r.hset(key_state(p["scanner"]), mapping={"stop_experiment":"false", "stop_reason":""})
         _save_stop(False,"")
 
 
@@ -121,8 +128,9 @@ def current_snapshot(mobility_stops=None):
         else:remaining=(end-t).total_seconds()
         result.update(elapsed_sec=max(0,int((t-start).total_seconds())),remaining_sec=max(0,int(remaining)))
         if mobility_stops:
+            mobile = {p["scanner"] for p in mobility_positions(d["runtime"]["manifest"])}
             result["mobility_stops"]=[dict(robot_id=robot,reason=reason,experiment_id=result["experiment_id"])
-                for robot,stamp,reason in mobility_stops if stamp>=fields["registered_at"]]
+                for robot,stamp,reason in mobility_stops if robot in mobile and stamp>=fields["registered_at"]]
     return result
 
 
@@ -151,6 +159,7 @@ async def _attempt(uid,d):
     st=store();token=d["runtime"]["token"];robot=None
     try:
         if not owns(uid,token):return
+        check_policy_unchanged(d["runtime"]["manifest"])
         # One trace boundary for the whole registration, including retries.
         if d["runtime"]["attempt"]==1:
             with experiment_trace_boundary():reset(d)
@@ -159,8 +168,13 @@ async def _attempt(uid,d):
         names=sorted({c["scanner"] for c in d["runtime"]["manifest"]["commands"]} | {p["scanner"] for p in d["runtime"]["manifest"]["initial_positions"]})
         health=await check_targets(names,preparation_uid=uid,owns_attempt=lambda:owns(uid,token))
         d=st.stage(uid,OWNER,token,"preparing",now(),health=health);wake()
-        port=NmsPositioningPort()
-        positions=d["runtime"]["manifest"]["initial_positions"]
+        positions=mobility_positions(d["runtime"]["manifest"])
+        skipped=[p["scanner"] for p in d["runtime"]["manifest"]["initial_positions"] if not p.get("pose_required", True)]
+        if skipped:
+            d=st.stage(uid,OWNER,token,"preparing",now(),robots=skipped);wake()
+            for scanner in skipped:
+                d=st.progress(uid,OWNER,token,scanner,"ready",now());wake()
+        port=NmsPositioningPort() if positions else None
         # Measure all robots before any move; both passes run concurrently.
         # Per-robot scope/admission locks remain in the positioning adapter.
         members=[p["scanner"] for p in positions]

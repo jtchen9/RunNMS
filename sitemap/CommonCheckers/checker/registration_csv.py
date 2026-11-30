@@ -73,7 +73,9 @@ def parse_registration_csv(command_bytes: bytes, initial_poses_bytes: bytes | No
     """Return a JSON-serializable manifest; raise CsvFormatError on bad structure.
 
     Only A-E can produce entries in commands. AP-category targets are excluded
-    from the initial robot roster; all other command targets require a position.
+    from the initial robot roster; all other command targets require a roster entry.
+    Blank J is structurally allowed for robots without mobility commands. The NMS
+    separately enforces its whitelist policy before accepting registration.
     Command vocabulary, geometry, live identity and health checks are deferred.
     """
     if initial_poses_bytes is not None:
@@ -93,12 +95,12 @@ def parse_registration_csv(command_bytes: bytes, initial_poses_bytes: bytes | No
         row = raw + [''] * (10-len(raw))
         cells = [v.strip() for v in row]
         name, xy = cells[8:10]
-        if bool(name) != bool(xy):
-            _fail('INCOMPLETE_INITIAL_PAIR', 'I and J must both be filled or both blank.', row_no)
+        if xy and not name:
+            _fail('INCOMPLETE_INITIAL_PAIR', 'Column J requires a robot ID in I.', row_no)
         if name:
             if not roster_open:
                 _fail('INITIAL_ROSTER_GAP', 'Initial roster must be contiguous from I2/J2.', row_no)
-            x, y = _coordinate(xy, row_no, 'J')
+            x, y = _coordinate(xy, row_no, 'J') if xy else (None, None)
             positions.append(dict(row_number=row_no, scanner=name, x_m=x, y_m=y, heading_deg=None))
         else:
             roster_open = False
@@ -156,6 +158,11 @@ def parse_registration_csv(command_bytes: bytes, initial_poses_bytes: bytes | No
     extra = sorted(by_robot.keys() - robot_targets)
     if extra:
         _fail('UNUSED_INITIAL_ROBOTS', 'Initial roster has no robot commands for: ' + ', '.join(extra))
+    mobility_targets = {c['scanner'] for c in commands
+                        if c['category'].lower() == 'mobility' or c['action'].startswith('mobility.')}
+    for p in positions:
+        if p['scanner'] in mobility_targets and p['x_m'] is None:
+            _fail('MISSING_MOBILITY_INITIAL_XY', 'Column J is required for a robot with mobility commands.', p['row_number'])
     warnings = []
     command_by_row = {c['row_number']: c for c in commands}
     for reminder in reminders:
