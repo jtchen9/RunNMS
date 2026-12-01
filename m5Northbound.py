@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import asyncio
+import time
 import requests
 from fastapi import APIRouter
 from datetime import timedelta
@@ -317,12 +318,60 @@ def _upload_ap_reports_once() -> Dict[str, Any]:
 
 def _northbound_upload_once() -> Dict[str, Any]:
     # Preserve existing scan / iperf3 behavior, then independently drain AP queues.
-    result = _northbound_upload_scans_once()
+    result = _northbound_upload_scans_bounded()
     try:
         result.update(_upload_ap_reports_once())
     except Exception as exc:
         result["ap_upload_errors"] = [{"detail": str(exc)}]
     return result
+
+
+def _northbound_upload_scans_bounded() -> Dict[str, Any]:
+    """Drain multiple size-limited batches; failures never trigger a tight retry."""
+    max_posts = max(1, int(getattr(config, 'SCAN_UPLOAD_MAX_POSTS_PER_CYCLE', 40)))
+    seconds = max(0.0, float(getattr(config, 'SCAN_UPLOAD_MAX_SECONDS_PER_CYCLE', 40.0)))
+    started = time.monotonic()
+    totals = dict(status='ok', posts_attempted=0, deleted=0, sent_items=0,
+                  accepted=0, rejected=0, sent_iperf3_sessions=0,
+                  sent_ap_traffic_reports=0, bad_json_deleted=0,
+                  iperf3_bad_json_deleted=0, ap_bad_json_deleted=0, oversize_deleted=0)
+    reason = 'post_limit'
+    last = {}
+    for _ in range(max_posts):
+        # An in-flight POST retains its existing 10-second timeout.
+        if time.monotonic() - started >= seconds:
+            reason = 'time_limit'
+            break
+        totals['posts_attempted'] += 1
+        try:
+            last = _northbound_upload_scans_once()
+        except Exception as exc:
+            last = {'status': 'fail', 'error': str(exc)}
+        for key in totals:
+            if key not in ('status', 'posts_attempted'):
+                totals[key] += int(last.get(key) or 0)
+        if last.get('status') != 'ok':
+            totals['status'] = 'fail'
+            totals['error'] = last.get('error', 'scan upload failed')
+            reason = 'failure'
+            break
+        if not last.get('deleted'):
+            # Also avoids repeatedly posting an acknowledged item if XDEL failed.
+            reason = 'empty' if not (last.get('sent_items') or last.get('sent_iperf3_sessions')) else 'no_progress'
+            break
+    totals.update(stop_reason=reason, last_batch=last, time=utility.local_ts())
+    try:
+        config.r.set(f'{config.KEY_PREFIX}nb:scan_upload:last_result', json.dumps(totals))
+    except Exception:
+        pass
+    return totals
+
+
+@router.get('/northbound/scan-upload-status', tags=['5 Northbound'])
+def scan_upload_status() -> Dict[str, Any]:
+    """Last automatic drain result; reading this does not initiate an upload."""
+    raw = config.r.get(f'{config.KEY_PREFIX}nb:scan_upload:last_result')
+    return json.loads(raw) if raw else {'status': 'not_run'}
 
 
 def _northbound_upload_scans_once() -> Dict[str, Any]:

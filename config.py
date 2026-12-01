@@ -104,6 +104,9 @@ NORTHBOUND_EXPERIMENT_WRAPUP_SEC: int = 120
 # Per-registration completion task; absent when no experiment is pending.
 EXPERIMENT_COMPLETION_CHECK_SEC: int = 10
 UPLOAD_BATCH_MAX_BYTES: int = 100_000  # scan/iperf3 POST cap
+# One minute report can span several POSTs. Bound each drain by count and time.
+SCAN_UPLOAD_MAX_POSTS_PER_CYCLE: int = 40
+SCAN_UPLOAD_MAX_SECONDS_PER_CYCLE: float = 40.0
 # Whole AP measurements are sent independently; verify web/proxy limits in live tests.
 AP_UPLOAD_MAX_BYTES: int = 2_000_000
 AP_UPLOAD_MAX_POSTS_PER_CYCLE: int = 12
