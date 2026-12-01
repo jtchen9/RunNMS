@@ -1920,6 +1920,12 @@ def cmd_poll(
             if isinstance(wifi_status, dict):
                 meta_updates["wifi_status_json"] = json.dumps(wifi_status, ensure_ascii=False)
 
+            # A complete report replaces the interface inventory. Older agents
+            # clear it so a downgrade cannot retain obsolete dual-radio telemetry.
+            wifi_interfaces = status_report.get("wifi_interfaces")
+            meta_updates["wifi_interfaces_json"] = json.dumps(
+                wifi_interfaces if isinstance(wifi_interfaces, dict) else {}, ensure_ascii=False)
+
             if isinstance(scan_status, dict):
                 meta_updates["scan_status_json"] = json.dumps(scan_status, ensure_ascii=False)
 

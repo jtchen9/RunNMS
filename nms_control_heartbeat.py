@@ -12,6 +12,9 @@ def record_heartbeat(scanner, status_report, peer, config, utility, registry):
     if peer:
         updates['last_control_heartbeat_ip'] = peer
     if status_report:
+        interfaces = status_report.get('wifi_interfaces')
+        updates['wifi_interfaces_json'] = json.dumps(
+            interfaces if isinstance(interfaces, dict) else {}, ensure_ascii=False)
         for field in ('wifi_status', 'scan_status', 'voice_status'):
             value = status_report.get(field)
             if isinstance(value, dict):

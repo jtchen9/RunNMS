@@ -918,6 +918,7 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
                 "stream_path": rid,
                 "location": robot_location,
                 "wifi_status": wifi_status,
+                "wifi_interfaces": _json_dict_or_empty(meta.get("wifi_interfaces_json", "")),
                 "scan_status": scan_status,
                 "voice_status": voice_status,
                 "last_status_report": meta.get("last_status_report", ""),
