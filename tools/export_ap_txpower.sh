@@ -9,7 +9,7 @@ role=${2:-}
 case "$ap" in AP[1-6]) ;; *) echo 'Usage: sh export_ap_txpower.sh AP1 controller [output.json]' >&2; exit 2;; esac
 case "$role" in controller|agent) ;; *) echo 'Role must be controller or agent' >&2; exit 2;; esac
 out=${3:-/tmp/${ap}_txpower.json}
-for cmd in awk cat cmp date dmesg iw mktemp mv timeout ubus uci; do
+for cmd in awk cat cmp date dmesg iw mktemp mv sleep ubus uci; do
     command -v "$cmd" >/dev/null || { echo "Missing command: $cmd" >&2; exit 1; }
 done
 # Lock only cooperating exports. Do not run another TPC diagnostic concurrently.
@@ -24,21 +24,53 @@ trap 'exit 143' TERM
 work=$(mktemp -d /tmp/ap_txpower.XXXXXX)
 pending=$(mktemp "${out}.XXXXXX")
 fail() { echo "Export failed: $*; previous output retained" >&2; exit 1; }
+# BusyBox builds need not include the timeout applet. Bound each direct command
+# using only shell job control and sleep; never signal unrelated processes.
+run_bounded() (
+    seconds=$1
+    shift
+    child=
+    stop_child() {
+        if [ -n "$child" ]; then
+            kill -KILL "$child" 2>/dev/null || :
+            wait "$child" 2>/dev/null || :
+        fi
+    }
+    trap stop_child EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    "$@" < /dev/null &
+    child=$!
+    elapsed=0
+    while kill -0 "$child" 2>/dev/null; do
+        if [ "$elapsed" -ge "$seconds" ]; then
+            echo "Timed out after ${seconds}s: $*" >&2
+            exit 124
+        fi
+        sleep 1
+        elapsed=$((elapsed + 1))
+    done
+    status=0
+    wait "$child" || status=$?
+    child=
+    exit "$status"
+)
+
 topology() {
     # Exclude live queue counters and the unexplained iw txpower value.
     awk '/^[[:space:]]*(phy#|Interface |addr |ssid |type |wiphy |Power mode:|link [0-9]+:|channel )/ {print}' "$1"
 }
 snapshot() {
-    timeout 15 iw dev > "$work/iw_$1.txt"
+    run_bounded 15 iw dev > "$work/iw_$1.txt"
     topology "$work/iw_$1.txt" > "$work/topology_$1.txt"
-    timeout 15 iw reg get > "$work/reg_$1.txt"
-    timeout 15 uci show wireless > "$work/uci_$1.txt"
+    run_bounded 15 iw reg get > "$work/reg_$1.txt"
+    run_bounded 15 uci show wireless > "$work/uci_$1.txt"
     awk '/\.txpower=/' "$work/uci_$1.txt" > "$work/limits_$1.txt"
 }
 snapshot before
-timeout 15 ubus call system board > "$work/board.txt"
+run_bounded 15 ubus call system board > "$work/board.txt"
 cat /proc/sys/kernel/hostname > "$work/hostname.txt"
-timeout 15 dmesg > "$work/dmesg.txt"
+run_bounded 15 dmesg > "$work/dmesg.txt"
 awk '/ath12k/ && /firmware|fw_version|board/ {print}' "$work/dmesg.txt" > "$work/firmware.txt"
 : > "$work/antennas.txt"
 count=0
@@ -50,7 +82,7 @@ for file in /sys/kernel/debug/ieee80211/phy*/ath12k*/tpc_stats; do
     phy=${parent##*/}
     key=${phy}_${hw}
     printf '0\n' > "$radio/tpc_stats_type"
-    timeout 20 cat "$file" > "$work/$key.tpc" || fail "cannot read $file"
+    run_bounded 20 cat "$file" > "$work/$key.tpc" || fail "cannot read $file"
     # Check format here; Python validation on NMS performs the detailed checks.
     awk '
       /powers are in 0.25 dBm steps/ {unit=1}
@@ -59,7 +91,7 @@ for file in /sys/kernel/debug/ieee80211/phy*/ath12k*/tpc_stats; do
       END {exit !(unit && su && rows)}' "$work/$key.tpc" || fail "empty or unexpected SU table: $key"
     printf '%s\n' "$file" > "$work/$key.path"
     printf '%s\n' "$phy" >> "$work/antennas.txt"
-    timeout 15 iw phy "$phy" info > "$work/phy.txt"
+    run_bounded 15 iw phy "$phy" info > "$work/phy.txt"
     awk '/[Aa]ntenna/ {print}' "$work/phy.txt" >> "$work/antennas.txt"
     count=$((count + 1))
 done

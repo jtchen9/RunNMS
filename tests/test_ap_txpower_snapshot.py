@@ -47,6 +47,21 @@ def document():
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_shell_watchdog_success_failure_and_timeout(self):
+        source = (ROOT / 'tools/export_ap_txpower.sh').read_text()
+        function = source.split('run_bounded() (', 1)[1].split('\ntopology()', 1)[0]
+        function = 'run_bounded() (' + function
+        for command, expected in [('run_bounded 5 printf ready', 0),
+                                  ('run_bounded 5 sh -c "exit 7"', 7),
+                                  ('run_bounded 1 sleep 10', None)]:
+            result = subprocess.run(['sh', '-c', 'set -eu\n' + function + '\n' + command],
+                                    capture_output=True, text=True, timeout=4)
+            if expected is None:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Timed out', result.stderr)
+            else:
+                self.assertEqual(result.returncode, expected, result.stderr)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

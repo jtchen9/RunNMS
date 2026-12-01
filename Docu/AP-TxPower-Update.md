@@ -65,7 +65,8 @@ Replacing an existing AP label with a different hostname is rejected.
 - UTC collection time, schema version, AP label, controller/agent role.
 - Explicit four-beacon-transmit-chain assumption and inferred per-chain semantics.
 
-The AP needs BusyBox shell tools including `timeout`, plus `iw`, `ubus`, `uci`.
+The AP needs standard shell tools including `sleep`, plus `iw`, `ubus`, `uci`.
+The exporter includes a shell watchdog; the optional `timeout` applet is not needed.
 It needs no Python, jq, Internet access or new AP firmware command.
 The only setting written is `tpc_stats_type=0` (SU diagnostic selector), which is
 left at zero. It does not change transmit power, channel, network or services.
