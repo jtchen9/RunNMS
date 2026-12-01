@@ -76,6 +76,23 @@ class CmdPollReq(BaseModel):
     traffic_records: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class ControlHeartbeatReq(BaseModel):
+    status_report: Dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/cmd/control-capabilities", tags=["4 Commands (Polling)"])
+def control_capabilities() -> Dict[str, Any]:
+    return {"protocol": "native-control-v1", "heartbeat_consumes_commands": False}
+
+
+@router.post("/cmd/heartbeat/{scanner}", tags=["4 Commands (Polling)"])
+def control_heartbeat(scanner: str, req: ControlHeartbeatReq, request: Request) -> Dict[str, Any]:
+    from nms_control_heartbeat import record_heartbeat
+    return record_heartbeat(scanner, req.status_report,
+                            request.client.host if request.client else None,
+                            config, utility, m1Registry)
+
+
 def _trace_compact_mobility_report(report: Dict[str, Any]) -> Dict[str, Any]:
     """Keep command/result evidence without duplicating bulky tag observations."""
     try:

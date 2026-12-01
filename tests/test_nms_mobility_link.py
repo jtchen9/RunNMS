@@ -33,7 +33,7 @@ class GraceTests(unittest.TestCase):
         self.u.local_ts.return_value='2026-11-03 10:00:00'
         self.u._hget.return_value='2026-11-03 09:59:00'
         self.now=1000
-        self.link=funcs('m8mobility_link',{'poll_fresh','disposition'},
+        self.link=funcs('m8mobility_link',{'last_contact','poll_fresh','disposition'},
                         dict(config=self.cfg,utility=self.u,time=NS(time=lambda:self.now)))
 
     def test_fixed_deadline(self):

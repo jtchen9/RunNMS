@@ -1,11 +1,25 @@
-"""NMS poll freshness and bounded hold policy. A missing poll is not a Wi-Fi diagnosis."""
+"""Control contact freshness; heartbeat during commands also proves link liveness.
+
+Heartbeat does not complete a command or extend its execution/result timeout.
+"""
 import time
 import config
 import utility
 
 
+def last_contact(scanner):
+    values = []
+    for field in ('last_poll', 'last_control_heartbeat'):
+        raw = utility._hget(config.key_scanner_meta(scanner), field, '')
+        try:
+            values.append((utility.parse_local_dt(raw), raw))
+        except (ValueError, TypeError, AttributeError):
+            pass
+    return max(values)[1] if values else ''
+
+
 def poll_fresh(scanner):
-    raw = utility._hget(config.key_scanner_meta(scanner), "last_poll", "")
+    raw = last_contact(scanner)
     try:
         age = (utility.parse_local_dt(utility.local_ts()) -
                utility.parse_local_dt(raw)).total_seconds()
@@ -18,7 +32,7 @@ def disposition(scanner, time_key, field):
     """One fixed deadline per episode. A poll cannot revive an expired hold."""
     now = time.time()
     deadline = config.r.hget(time_key, field)
-    raw = utility._hget(config.key_scanner_meta(scanner), "last_poll", "")
+    raw = last_contact(scanner)
     try:
         last = utility.parse_local_dt(raw).timestamp()
     except (TypeError, ValueError, AttributeError):
