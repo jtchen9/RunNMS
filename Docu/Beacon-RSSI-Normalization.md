@@ -1,3 +1,34 @@
+## Quick update after an AP firmware change
+
+Run in **PowerShell**, inside `D:\Data\_Action\_RunNMS`.
+
+**1. Set the target AP** (change these three values as needed):
+
+```powershell
+$ap = "AP2"
+$ip = "192.168.11.2"
+$role = "controller"
+```
+
+AP1–AP3 use `controller`; AP4–AP6 use `agent`.
+
+**2. Run these commands, one line at a time:**
+
+```powershell
+New-Item -ItemType Directory -Force .\data\ap_txpower\incoming | Out-Null
+scp -O .\tools\export_ap_txpower.sh "root@${ip}:/tmp/export_ap_txpower.sh"
+ssh "root@$ip" "tr -d '\015' < /tmp/export_ap_txpower.sh > /tmp/export_ap_txpower_lf.sh && sh /tmp/export_ap_txpower_lf.sh $ap $role"
+scp -O "root@${ip}:/tmp/${ap}_txpower.json" ".\data\ap_txpower\incoming\${ap}_txpower.json"
+python .\tools\ap_txpower.py install ".\data\ap_txpower\incoming\${ap}_txpower.json"
+```
+
+**JT-Lab:** omit `-O` from both `scp` commands.
+
+**3. Confirm `Installed: ...\data\ap_txpower\APx.json`, then commit/push that file.**
+
+Repeat for each updated AP. Stop if any command reports an error.
+Previous snapshots are saved automatically; no NMS restart is needed.
+
 # Beacon RSSI normalization on the NMS PC
 
 This revision normalizes the **new AX210 monitor-survey ZIP format** offline on
