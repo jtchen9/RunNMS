@@ -247,6 +247,9 @@ def _post_upload_scan_batch(
         resp.raise_for_status()
         j = resp.json()
         if isinstance(j, dict) and j.get("status") == "ok":
+            if (any(it.get('monitor_report') is not None for it in items)
+                    and j.get('monitor_report_protocol') != 'ax210-minute-report-1'):
+                return False, 'web backend lacks monitor receipt protocol; retained', 0, 0
             rejected = int(j.get("rejected") or 0)
             return rejected == 0, ("ok" if rejected == 0 else "web rejected records; retained"), int(j.get("accepted") or 0), rejected
         return False, f"web returned {j}", 0, 0
@@ -385,7 +388,13 @@ def _northbound_upload_scans_once() -> Dict[str, Any]:
             payload_text = fields.get("payload_text", "")
             received_at = fields.get("received_at", "") or utility.local_ts()
 
-            lst = utility._safe_parse_entries_list(payload_text)
+            try:
+                obj = json.loads(payload_text)
+            except (ValueError, TypeError):
+                obj = None
+            monitor_item = (obj.get('item') if isinstance(obj, dict)
+                            and obj.get('schema') == 'ax210-minute-report-1' else None)
+            lst = monitor_item.get('entries') if isinstance(monitor_item, dict) else utility._safe_parse_entries_list(payload_text)
             if lst is None:
                 try:
                     config.r.xdel(stream_key, xid)
@@ -401,9 +410,14 @@ def _northbound_upload_scans_once() -> Dict[str, Any]:
                 "entries": lst,
                 "time_format": config.TIME_FMT,
             }
+            if isinstance(monitor_item, dict):
+                item = {**monitor_item, 'scanner': robot}
 
             item_bytes = utility._json_bytes(item)
             if item_bytes > config.UPLOAD_BATCH_MAX_BYTES:
+                if monitor_item is not None:
+                    # Retain evidence if an operator later lowers the upload cap.
+                    break
                 try:
                     config.r.xdel(stream_key, xid)
                 except Exception:

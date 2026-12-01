@@ -10,6 +10,44 @@ import m1Registry
 router = APIRouter()
 
 
+@router.get('/scan/capabilities', tags=['3 Southbound Ingest (Pi→NMS)'])
+def scan_capabilities():
+    from monitor_ingest import SCHEMA, BeaconCatalog
+    try:
+        catalog = BeaconCatalog()
+        tables = sorted(catalog.snapshots)
+        error = ''
+    except Exception as exc:
+        tables, error = [], str(exc)
+    return {'monitor_report': SCHEMA, 'ap_tables': tables, 'table_error': error}
+
+
+@router.post('/ingest_monitor/{scanner}', tags=['3 Southbound Ingest (Pi→NMS)'])
+async def ingest_monitor(scanner: str, request: Request):
+    import json
+    from monitor_ingest import accept
+    m1Registry.require_whitelisted(scanner)
+    body = await request.body()
+    if len(body) > 2_000_000:
+        raise HTTPException(413, 'Monitor report exceeds 2 MB')
+    try:
+        report = json.loads(body)
+        receipt = accept(report, scanner, config, utility.local_ts())
+    except (ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(422, str(exc))
+    return receipt
+
+
+@router.get('/scan/monitor/latest/{scanner}', tags=['3 Southbound Ingest (Pi→NMS)'])
+def latest_monitor_report(scanner: str):
+    import json
+    m1Registry.require_whitelisted(scanner)
+    value = config.r.get('nms:monitor:latest:' + scanner)
+    result = json.loads(value) if value else {'status': 'no_monitor_report'}
+    result['pending_uplink'] = config.r.xlen(config.key_uplink_stream(scanner))
+    return result
+
+
 # ===================
 # 3) Ingest (opaque payload queued for uplink)
 # ===================

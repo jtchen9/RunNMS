@@ -23,6 +23,41 @@ VERSION = "2.0.0"
 METHOD = "scheduled_settling_prior_status_v1"
 COLUMNS = "survey_id survey_revision source_session_ref scan_id robot_id scan_time scan_time_original visit_id grid_id intended_x_m intended_y_m estimated_x_m estimated_y_m estimated_heading_deg location_mode distance_to_target_m interval_kind script_offset_s qualified exclusion_reason qualification_method ap_id radio_id band observation_status rssi_dbm bssid ssid channel_id center_frequency_mhz channel_width_mhz radio_settings_id tx_power_dbm tx_power_mode tx_power_reference radio_metadata_source radio_metadata_time scan_metadata_json observation_metadata_json".split()
 BANDS = {"2.4g": ("24G", "2.4GHz"), "5g": ("5G", "5GHz"), "6g": ("6G", "6GHz")}
+COLUMNS += ['RSSI_0', 'RSSI_1', 'normalized_RSSI_0', 'normalized_RSSI_1',
+            'samples_0', 'samples_1', 'paired_samples', 'normalization_status']
+
+
+def merge_monitor_records(records):
+    """Reassemble bounded upload parts before creating absent-AP observations."""
+    ordinary, grouped = [], {}
+    for record in records:
+        item = record[3]
+        meta = item.get('monitor_report') or {}
+        rid = meta.get('report_id')
+        if not rid:
+            ordinary.append(record)
+            continue
+        key = (item.get('scanner'), rid)
+        grouped.setdefault(key, []).append(record)
+    for key, pieces in grouped.items():
+        first = pieces[0]
+        parts, expected = {}, first[3]['monitor_report'].get('parts', 1)
+        for record in pieces:
+            item = record[3]
+            meta = item['monitor_report']
+            number = meta.get('part', 1)
+            if meta.get('parts', 1) != expected:
+                raise ValueError('Conflicting monitor part counts')
+            if number in parts and canonical(parts[number]['entries']) != canonical(item['entries']):
+                raise ValueError('Conflicting duplicate monitor part')
+            parts[number] = item
+        combined = {**first[3], 'entries': [r for n in sorted(parts) for r in parts[n]['entries']]}
+        combined['monitor_report'] = {**first[3]['monitor_report'],
+            'source_parts': sorted(parts), 'source_measurement_ids': [r[1]['measurement_id'] for r in pieces]}
+        if set(parts) != set(range(1, expected + 1)):
+            combined['monitor_report']['status'] = 'incomplete_report'
+        ordinary.append((*first[:3], combined))
+    return ordinary
 
 
 def canonical(value):
@@ -411,6 +446,7 @@ def export_dataset(cfg: Settings):
                             raise ValueError("Missing source measurement_id")
                         event_ids.add((str(batch["measurement_id"]), index))
                         scan_records.append((cfg.time(item.get("time")), batch, index, item))
+                scan_records = merge_monitor_records(scan_records)
                 scan_records.sort(key=lambda x: (x[0], str(x[1]["measurement_id"]), x[2]))
                 for when, batch, index, item in scan_records:
                     original_time = item["time"]
@@ -434,6 +470,18 @@ def export_dataset(cfg: Settings):
                     estimated = (numeric(loc.get("x")), numeric(loc.get("y")))
                     distance = math.dist(estimated, target) if target and None not in estimated and not context_error else None
                     exclusions = []
+                    monitor = item.get('monitor_report') or {}
+                    if monitor:
+                        if monitor.get('status') != 'completed' or monitor.get('restore_ok') is not True:
+                            exclusions.append('monitor_' + str(monitor.get('status', 'unknown')))
+                        first_epoch = numeric(monitor.get('started_epoch'))
+                        last_epoch = numeric(monitor.get('completed_epoch'))
+                        if first_epoch is not None and last_epoch is not None:
+                            for command in commands.get(robot, []):
+                                move_epoch = start.timestamp() + command['offset']
+                                if command['action'] in ('mobility.move', 'mobility.in2out', 'mobility.out2in') and first_epoch <= move_epoch <= last_epoch:
+                                    exclusions.append('capture_interval_crosses_scheduled_motion')
+                                    break
                     if offset < 0:
                         exclusions.append("before_script_start")
                     if not scanning:
@@ -511,6 +559,9 @@ def export_dataset(cfg: Settings):
                                    "absence_reason": "" if observed else ("invalid_signal" if entry else "expected_bssid_absent_scan_scope_unknown" if interface else "no_fresh_ap_bssid_mapping"),
                                    "mapping_policy": "exact historical AP.interfaces BSSID; no strongest-signal or BH fallback",
                                    "tx_power_mode_fallback": cfg.tx_power_mode})}
+                        for field in ('RSSI_0', 'RSSI_1', 'normalized_RSSI_0', 'normalized_RSSI_1',
+                                      'samples_0', 'samples_1', 'paired_samples', 'normalization_status'):
+                            row[field] = entry.get(field)
                         writer.writerow(row)
                         stats["observations"] += 1
                         stats["observed" if observed else "invalid"] += 1
