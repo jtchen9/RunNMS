@@ -1,0 +1,2 @@
+# AP shell scripts must retain Unix line endings in Windows checkouts.
+tools/export_ap_txpower.sh text eol=lf

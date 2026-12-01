@@ -178,6 +178,16 @@ def install_snapshot(source, directory):
                      previous_data)
     atomic_write(directory / "history" / f"{doc['ap_id']}_{snapshot['snapshot_id']}.json", data)
     atomic_write(target, data)
+    # Consume only this AP's recognized staging file, after both durable writes.
+    # Other paths remain untouched (e.g. an operator's external backup).
+    staging = directory / 'incoming' / (doc['ap_id'] + '_txpower.json')
+    if Path(source).absolute() == staging.absolute() and not Path(source).is_symlink():
+        require(load_snapshot(target)['snapshot_id'] == snapshot['snapshot_id'],
+                'Installed snapshot differs; staging file retained')
+        try:
+            Path(source).unlink()
+        except OSError as exc:
+            print(f'Warning: installed successfully, but staging file remains: {exc}', file=sys.stderr)
     return snapshot, target
 
 

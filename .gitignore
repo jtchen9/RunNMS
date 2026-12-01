@@ -7,3 +7,7 @@ sitemap/DemoRoom/script_authoring/generated/route_preview/current
 iperf3_server_logs/
 locationSolver/
 mobilityTrace/
+# AP exports are staged under data/ap_txpower/incoming, never repository root.
+/AP[1-6]_txpower.json
+# Monitor survey data stays under data/, outside source control.
+/data/monitor_surveys/

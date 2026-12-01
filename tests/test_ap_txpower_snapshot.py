@@ -98,6 +98,25 @@ class SnapshotTests(unittest.TestCase):
             power.install_snapshot(self.src, self.root / 'data')
         self.assertEqual(previous, target.read_bytes())
 
+    def test_install_consumes_only_valid_named_staging_file(self):
+        directory = self.root / 'data/ap_txpower'
+        incoming = directory / 'incoming/AP3_txpower.json'
+        incoming.parent.mkdir(parents=True)
+        incoming.write_text(json.dumps(self.doc))
+        snapshot, target = power.install_snapshot(incoming, directory)
+        self.assertFalse(incoming.exists())
+        self.assertTrue(target.exists())
+        self.assertTrue((directory / 'history' / f"AP3_{snapshot['snapshot_id']}.json").exists())
+        previous = target.read_bytes()
+        incoming.write_text('{}')
+        with self.assertRaises(ValueError):
+            power.install_snapshot(incoming, directory)
+        self.assertTrue(incoming.exists())
+        self.assertEqual(target.read_bytes(), previous)
+        self.save()
+        power.install_snapshot(self.src, directory)
+        self.assertTrue(self.src.exists())
+
     def test_history_and_identity_guard(self):
         self.save()
         power.install_snapshot(self.src, self.root / 'data')

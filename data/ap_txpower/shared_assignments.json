@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "assignments": [
+    {
+      "ap_id": "AP1",
+      "role": "controller",
+      "reference_ap": "AP2",
+      "assume_same_configuration": true,
+      "provenance": "BSSIDs from AP1 iw dev collected 2026-11-27; AP2 table reuse assumes matching current configuration, as discussed.",
+      "radios": [
+        {
+          "primary_mhz": 2412,
+          "width_mhz": 20,
+          "center1_mhz": 2412,
+          "bssids": [
+            "ae:91:9b:ff:fb:be",
+            "ae:91:9b:ff:fb:bf"
+          ]
+        },
+        {
+          "primary_mhz": 5180,
+          "width_mhz": 80,
+          "center1_mhz": 5210,
+          "bssids": [
+            "ae:91:9b:ff:fa:bf",
+            "ae:91:9b:ff:fa:c0"
+          ]
+        },
+        {
+          "primary_mhz": 6115,
+          "width_mhz": 320,
+          "center1_mhz": 6105,
+          "bssids": [
+            "ac:91:9b:ff:f8:c0",
+            "ac:91:9b:ff:f8:c1"
+          ]
+        }
+      ]
+    },
+    {
+      "ap_id": "AP3",
+      "role": "controller",
+      "reference_ap": "AP2",
+      "assume_same_configuration": true,
+      "provenance": "BSSIDs from earlier AP3 scan/link outputs; AP2 table reuse assumes matching current configuration, as discussed.",
+      "radios": [
+        {
+          "primary_mhz": 2412,
+          "width_mhz": 20,
+          "center1_mhz": 2412,
+          "bssids": [
+            "ae:91:9b:ff:fc:5e",
+            "ae:91:9b:ff:fc:5f"
+          ]
+        },
+        {
+          "primary_mhz": 5180,
+          "width_mhz": 80,
+          "center1_mhz": 5210,
+          "bssids": [
+            "ae:91:9b:ff:fb:5f",
+            "ae:91:9b:ff:fb:60"
+          ]
+        },
+        {
+          "primary_mhz": 6115,
+          "width_mhz": 320,
+          "center1_mhz": 6105,
+          "bssids": [
+            "ac:91:9b:ff:f9:60",
+            "ac:91:9b:ff:f9:61"
+          ]
+        }
+      ]
+    }
+  ]
+}

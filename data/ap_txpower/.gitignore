@@ -1,3 +1,4 @@
 # Current AP*.json files can be committed to share LUTs across NMS PCs.
 # Historical snapshots belong in the experiment/data backup.
 history/
+incoming/

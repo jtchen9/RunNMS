@@ -1,129 +1,107 @@
-# Updating AP transmit-power tables
+# AP transmit-power table update procedure
 
-This procedure collects one JSON snapshot per AP. It does not normalize RSSI
-yet or change NMS services. The same snapshot format will supply the normalizer.
-Keep AP1 through AP6 separate even when their table values match.
+Run these commands in **Windows PowerShell**, from `D:\Data\_Action\_RunNMS`.
+Use a PC that can reach the AP. No robot connection, NMS restart or AP reboot is needed.
 
-## First AP3 collection
+## 1. Choose the AP
 
-Apply the accompanying patch in the Windows **RunNMS** checkout, not RunScanner.
-From PowerShell in `D:\Data\_Action\_RunNMS`:
-
-```powershell
-git apply .\AP-TxPower-Update-v1.patch
-scp -O .\tools\export_ap_txpower.sh root@192.168.11.3:/tmp/export_ap_txpower.sh
-```
-
-On the **AP3 root SSH console**:
-
-```sh
-sh /tmp/export_ap_txpower.sh AP3 controller
-```
-
-Back in **Windows PowerShell**, in the same RunNMS checkout:
-
-```powershell
-scp -O root@192.168.11.3:/tmp/AP3_txpower.json .\AP3_txpower.json
-python .\tools\ap_txpower.py install .\AP3_txpower.json
-```
-
-Successful installation reports each radio's frequency, configured width, row
-count and a profile ID. Current file: `data/ap_txpower/AP3.json`. Original
-snapshots are retained in `data/ap_txpower/history/`; they include export times.
-No manual table editing, database editing, reboot, or service restart is needed.
-This installs data only; consuming it in survey normalization is the next change.
-
-For a subsequent update, run the AP command again, copy the same filename and
-run the same installer. The script in `/tmp` is lost on AP reboot: copy it again
-then. Keeping the script on the PC avoids requiring a permanent AP installation.
-
-Use the correct AP label and role:
-
-| AP | Role | Previously observed hostname |
+| AP | Role | Address / access |
 |---|---|---|
-| AP1 | controller | prplOS-fff8b8 |
-| AP2 | controller | prplOS-fff8c8 |
-| AP3 | controller | prplOS-fff958 |
-| AP4 | agent | prplOS-45f490 |
-| AP5 | agent | prplOS-45f3a0 |
-| AP6 | agent | prplOS-45f5b0 |
+| AP1 | controller | Use its known reachable SSH address at DemoRoom |
+| AP2 | controller | `192.168.11.2` from JT-Office |
+| AP3 | controller | `192.168.11.3` from JT-Home |
+| AP4 | agent | `192.168.11.195` from JT-Lab |
+| AP5 | agent | `192.168.11.132` from JT-Lab |
+| AP6 | agent | `192.168.11.54` from JT-Lab |
 
-Only AP3's address is used in these commands. Use the actual reachable address
-for each other AP; do not assume all sites have the same gateway.
-The operator supplies the AP label/role. Hostname and interface MACs are captured
-as evidence; first installation still requires checking the label against the NMS.
-Replacing an existing AP label with a different hostname is rejected.
+Addresses may change after DHCP reassignment. Confirm the target before exporting.
 
-## What the export contains
+## 2. Prepare the PC
 
-- All three SU tables, verbatim, with debugfs paths and original quarter-dBm units.
-- Board/OS identity from `ubus`, firmware and board-id lines from `dmesg`.
-- `iw dev`: interface MAC/BSSID, type, frequency, configured width, center,
-  reported power mode and the diagnostic `iw` transmit-power value.
-- Full `iw reg get`, configured/available antenna information and any UCI
-  `txpower` entries. Wi-Fi passwords are not exported.
-- UTC collection time, schema version, AP label, controller/agent role.
-- Explicit four-beacon-transmit-chain assumption and inferred per-chain semantics.
-
-The AP needs standard shell tools including `sleep`, plus `iw`, `ubus`, `uci`.
-The exporter includes a shell watchdog; the optional `timeout` applet is not needed.
-It needs no Python, jq, Internet access or new AP firmware command.
-The only setting written is `tpc_stats_type=0` (SU diagnostic selector), which is
-left at zero. It does not change transmit power, channel, network or services.
-Do not run another TPC-table diagnostic at the same time.
-
-All three radios must have readable tables and matching active AP interfaces.
-The exporter stops on command failures or detected channel/regulatory/UCI-power
-changes during capture, and retains any previous output. The NMS validates the
-JSON, units, columns, rows, radio matching and identity before atomic replacement.
-An unsupported output format is an error; do not substitute guessed values.
-Unknown/missing firmware information blocks installation rather than silently
-labeling a snapshot as suitable for normalization.
-
-The parser preserves `NA` as `None` (JSON null when serialized). It converts
-each numeric table cell by dividing by four. It does not use the `iw txpower`
-value as a normalization reference. Observed firmware advertises 1164 rates but
-prints 396 rows on 2.4 GHz and 1160 on 5/6 GHz, with some row indices as high as
-1451. Header counts are retained as reported, not used to invent missing rows.
-
-## When to update and how normalization will use it
-
-Recollect after firmware, country, channel, bandwidth or controller/agent role
-changes; also after hardware/calibration or 6 GHz power-mode changes. If a user
-power setting changes, recollect the context and review its effect: the table
-does not include that cap. This is a conservative update procedure, not a claim
-that these are the only possible influences on actual beacon power.
-
-For now refresh once before a new survey campaign if configuration history is
-uncertain. There is no 10-second table polling or new boot service.
-
-`load_snapshot(path)` in `tools/ap_txpower.py` returns validated rows, captured
-interfaces, a stable `profile_id`, an exact-document `snapshot_id` and warnings.
-The profile ID excludes collection time, live queue counters and unexplained
-`iw txpower`, but includes parsed tables and captured configuration. It is not
-an AP-provided configuration identifier and does not detect subsequent AP changes.
-
-The later normalizer must match AP/BSSID and the measurement's operating
-configuration, select the row for the actual captured frame rate, use the
-four-chain column under our explicit assumption, and retain the snapshot ID
-alongside normalized data. AP configured width and received frame width are
-different concepts; do not select the widest-rate row for a legacy beacon.
-
-These remain firmware targets, not measured transmitted power. Actual active
-beacon chains and undocumented runtime adjustments remain unknown. Absence of
-a UCI txpower entry does not prove absence of a runtime cap. Receive-chain RSSI
-missing values must remain missing. None of these uncertainties is erased by
-successfully exporting or hashing the table.
-
-## Offline validation
+Pull the latest committed code and create the staging directory:
 
 ```powershell
-python -m unittest discover -s tests -p test_ap_txpower_snapshot.py -v
+git pull
+New-Item -ItemType Directory -Force .\data\ap_txpower\incoming | Out-Null
 ```
 
-Tests cover quarter-dBm conversion, missing values, profile identity, channel
-mismatch, legacy-row validation, failed replacement, history, AP identity and
-the shell exporter against simulated AP commands (including configuration
-change and credential-exclusion checks). The parser was also replayed against
-previously collected 2.4/5/6 GHz tables. A first live AP3 export is still needed
-to confirm this script against the installed BusyBox/driver environment.
+## 3. Export, download and install
+
+The following is the complete **AP2 / JT-Office example**. Run each line separately.
+For another AP, replace the IP address, AP label and role consistently.
+
+```powershell
+scp -O .\tools\export_ap_txpower.sh root@192.168.11.2:/tmp/export_ap_txpower.sh
+ssh root@192.168.11.2 "tr -d '\015' < /tmp/export_ap_txpower.sh > /tmp/export_ap_txpower_lf.sh && sh /tmp/export_ap_txpower_lf.sh AP2 controller"
+scp -O root@192.168.11.2:/tmp/AP2_txpower.json .\data\ap_txpower\incoming\AP2_txpower.json
+python .\tools\ap_txpower.py install .\data\ap_txpower\incoming\AP2_txpower.json
+```
+
+**On JT-Lab, omit `-O` from both `scp` commands.** Its older SCP client rejects
+that option. The quoted SSH command is one line; its `&&` runs on the AP shell,
+not in PowerShell.
+
+The line-ending conversion is intentional. It also works when the file already
+has Unix line endings. Git now enforces LF for this script on future checkouts.
+
+## 4. Check success
+
+The AP should print `Exported 3 SU tables`. The installer should print:
+
+- `Installed: ...\data\ap_txpower\AP2.json` (with your AP label).
+- The matching AP hostname and controller/agent role.
+- A profile ID and frequency/width/row count for each band.
+
+For the current configuration, counts are **396 / 1160 / 1160** for 2.4/5/6 GHz.
+Those counts are observations, not mandatory values for every future firmware.
+The four-chain and unreported-runtime-cap notes are expected assumptions.
+
+Stop if any command reports an error. Do not use a partial or failed export.
+The installer validates before replacing the current file. After successful
+installation and history saving, it removes the recognized incoming copy.
+If installation fails, that incoming copy remains available for inspection.
+
+## 5. Keep the updated tables with the NMS code
+
+Use your usual Git commit/push workflow to save the changed
+`data/ap_txpower/APx.json`. Other NMS PCs receive it with `git pull`.
+No AP needs to run Git. Back up historical snapshots with the experiment data;
+history is intentionally excluded from Git.
+
+## File locations
+
+| Purpose | Location |
+|---|---|
+| Download waiting for installation | `data/ap_txpower/incoming/APx_txpower.json` |
+| Current authoritative AP snapshot | `data/ap_txpower/APx.json` |
+| Previous/imported snapshots | `data/ap_txpower/history/` |
+| Explicit AP1/AP3 shared references | `data/ap_txpower/shared_assignments.json` |
+
+**Do not keep `APx_txpower.json` in the repository root.** The four old root
+copies have been removed after confirming they duplicate the canonical files.
+The four canonical AP2/AP4/AP5/AP6 snapshots are retained: each has its own AP
+identity, configuration and provenance even when table values are identical.
+
+A fresh AP1/AP3 snapshot takes precedence over its shared AP2 reference. Shared
+references are assumptions about matching configuration, not fresh AP readings.
+
+## When to repeat this procedure
+
+Update after firmware, country, channel, bandwidth, 6 GHz power mode, hardware/
+calibration or controller/agent-role changes. Also update and review after a
+user transmit-power setting changes: that limit is not included in the table.
+If configuration history is uncertain, refresh before the next survey campaign.
+
+No periodic 10-second table polling is required by this procedure. A snapshot
+cannot detect changes that happen after collection.
+
+## What changes on the AP
+
+The exporter reads tables and metadata. Its only setting write selects the
+**SU diagnostic table (`tpc_stats_type=0`)**, which is left at zero. It does not
+change the AP's transmit power, channel or network configuration. Do not run a
+second TPC diagnostic concurrently. Shell watchdogs avoid requiring `timeout`.
+
+The table contains firmware target powers, not measured output. The radiomap
+normalizer explicitly assumes four active transmit chains. Raw RSSI is retained;
+missing receive-chain measurements remain missing.
