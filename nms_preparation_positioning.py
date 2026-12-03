@@ -66,13 +66,37 @@ def _execution_datetime(value):
     raise ValueError("Unsupported execution timestamp type")
 
 
+def _execution_follows_issue(issued, received, finished, previous_report):
+    if received > finished:
+        return False
+    if issued <= received:
+        return True
+
+    # The NMS and robot use separate clocks. Allow the observed subsecond
+    # lead only for a completed location capture with a newer robot timestamp.
+    if not (issued - received <= timedelta(seconds=1) and issued <= finished):
+        return False
+    try:
+        previous_received = _execution_datetime(
+            (previous_report or {})["last_command_received_ts"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return previous_received < received
+
+
+def _allows_location_clock_skew(report):
+    return (report.get("last_command") == "mobility.report.location"
+            and report.get("last_exec_status") == "completed")
+
+
 def preparation_report_fresh(report, issued_at, previous_report):
     """S1-only scoped freshness check, before S3/S5 can act on this report."""
     try:
         issued = datetime.strptime(issued_at, TIME_FMT)
         received = _execution_datetime(report["last_command_received_ts"])
         finished = _execution_datetime(report["last_command_finished_ts"])
-        if not issued <= received <= finished:
+        if not _execution_follows_issue(
+                issued, received, finished, previous_report if _allows_location_clock_skew(report) else None):
             return False, "preparation report predates this issued command"
     except (KeyError, TypeError, ValueError):
         return False, "preparation report lacks valid execution timestamps"
@@ -117,7 +141,10 @@ def measured_evidence(snapshot, *, scope, since, previous=None):
         raise PositioningError("Missing or invalid command/capture timestamps") from exc
     # solved_at is formatted to whole seconds. A finish at .391 within that
     # same second is valid; do not mistake formatting precision for clock skew.
-    if not (earliest <= issued <= received <= finished
+    if not (earliest <= issued
+            and ((issued <= received <= finished)
+                 or (_allows_location_clock_skew(report)
+                     and issued - timedelta(seconds=1) <= received < issued <= finished))
             and finished < solved + timedelta(seconds=1)):
         raise PositioningError("Stale or inconsistent location timestamps")
     captures = _captures(report)
