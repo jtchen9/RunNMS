@@ -18,7 +18,7 @@ import uuid
 import zipfile
 import hashlib
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 import radiomap_export_core as core
@@ -77,10 +77,11 @@ def source_bundle(path, cfg):
         manifest = json.loads(z.read("source_manifest.json"))
         if manifest.get("schema_version") != SOURCE_SCHEMA:
             raise ValueError(f"{path.name}: unsupported dataset-source schema")
-        if manifest.get("site_id") != cfg.expected_site or manifest.get("experiment_id") != cfg.expected_experiment:
+        if (manifest.get("site_id") != cfg.expected_site
+                or (cfg.expected_experiment and manifest.get("experiment_id") != cfg.expected_experiment)):
             raise ValueError(f"{path.name}: site/experiment differs from the configured selection")
-        if not manifest.get("session_id") or not manifest.get("session_uid"):
-            raise ValueError(f"{path.name}: missing session identity")
+        if not manifest.get("experiment_id") or not manifest.get("session_id") or not manifest.get("session_uid"):
+            raise ValueError(f"{path.name}: missing experiment or session identity")
         listed = manifest.get("files", [])
         paths = [r["path"] for r in listed]
         if len(paths) != len(set(paths)) or not REQUIRED_SOURCE <= set(paths):
@@ -281,30 +282,62 @@ def build_site(cfg, destination):
     return len(grid)
 
 
-def build_dataset(cfg: Settings):
+def build_dataset(cfg: Settings, *, automatic=False):
     workspace = Path(cfg.workspace).resolve()
-    if not workspace.is_dir(): raise ValueError(f"Create the workspace and put downloaded session ZIPs in it: {workspace}")
-    if not cfg.layout_assertion.strip(): raise ValueError("Confirm the site assets apply to the selected sessions in layout_assertion")
-    uuid.UUID(cfg.survey_id)
-    output = Path(cfg.output_zip).resolve()
-    if output.exists(): raise FileExistsError(f"Output already exists: {output}. Use a new survey revision/output filename.")
-    if output.parent != workspace / "output": raise ValueError("Output ZIP must be directly inside workspace/output")
+    if not workspace.is_dir():
+        raise ValueError(f"Create the workspace and put downloaded session ZIPs in it: {workspace}")
     for path in (cfg.layout_svg, cfg.static_map_xlsm, cfg.grid_csv):
-        if not Path(path).is_file(): raise FileNotFoundError(path)
-    paths = sorted(p for p in workspace.iterdir() if p.is_file() and p.suffix.lower() == ".zip")
-    if not paths: raise ValueError("No session-source ZIPs in the workspace root")
+        if not Path(path).is_file():
+            raise FileNotFoundError(path)
+    paths = sorted(p for p in workspace.iterdir() if p.is_file() and p.suffix.lower() == ".zip"
+                   and (not automatic or p.name.lower().startswith("dataset_source_")))
+    if not paths:
+        raise ValueError("Put the DataLake dataset_source_*.zip downloads in the workspace root")
     selected, sessions = set(), []
     for path in paths:
         manifest, meta, command = source_bundle(path, cfg)
+        if automatic and not cfg.expected_experiment:
+            cfg = replace(cfg, expected_experiment=manifest["experiment_id"])
         key = str(manifest["session_id"])
         if key in selected:
             raise ValueError(f"Select exactly one ZIP per session. Session {key} appears more than once; move the unwanted version out of the workspace.")
         selected.add(key); sessions.append((path, manifest, meta, command))
         print(f"Session {key}: {manifest['session_uid']}; state={meta.get('state', 'unknown')}; result={meta.get('final_result', 'unknown')}")
-    work = workspace / "work"; work.mkdir(exist_ok=True)
-    # Retain this isolated run for inspection. Never delete the workspace or inputs.
-    run = Path(tempfile.mkdtemp(prefix="conversion_", dir=work))
-    print(f"Working files: {run}")
+    if automatic:
+        identity = json.dumps([cfg.expected_site, cfg.expected_experiment], ensure_ascii=False)
+        survey_id = str(uuid.uuid5(uuid.UUID(cfg.site_id), identity))
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", cfg.expected_experiment).strip("_")[:80]
+        cfg = replace(
+            cfg, survey_id=survey_id, survey_title=cfg.expected_experiment,
+            output_zip=workspace / f"__radiomap_{stem}.zip",
+            survey_revision=1,  # Required by the current ZIP schema; assigned on import in a later change.
+            revision_reason="Export from selected DataLake checkpoints",
+        )
+
+    if not cfg.layout_assertion.strip():
+        raise ValueError("Confirm the site assets apply to the selected sessions in layout_assertion")
+    uuid.UUID(cfg.survey_id)
+    output = Path(cfg.output_zip).resolve()
+    if output.exists():
+        hint = "Move the previous output ZIP out of the workspace." if automatic else "Use a new survey revision/output filename."
+        raise FileExistsError(f"Output already exists: {output}. {hint}")
+    if output.parent != (workspace if automatic else workspace / "output"):
+        raise ValueError("Output ZIP must be inside the configured output directory")
+
+    if not automatic:
+        work = workspace / "work"
+        work.mkdir(exist_ok=True)
+        run = Path(tempfile.mkdtemp(prefix="conversion_", dir=work))
+        print(f"Working files: {run}")
+        result = _export_selected(cfg, sessions, run, output)
+        core.write_json(run / "validation_report.json", result)
+        return result
+
+    with tempfile.TemporaryDirectory(prefix="radiomap_conversion_") as folder:
+        return _export_selected(cfg, sessions, Path(folder), output)
+
+
+def _export_selected(cfg, sessions, run, output):
     site = run / "site"
     count = build_site(cfg, site)
     specs = []
@@ -322,38 +355,27 @@ def build_dataset(cfg: Settings):
         raw_assets=((cfg.static_map_xlsm, "sources/site/StaticMap.xlsm"), (cfg.grid_csv, "sources/site/Grid.csv")))
     print(f"Site {cfg.expected_site}: {count} grid points; {len(specs)} selected sessions")
     result = core.export_dataset(core_cfg)
-    core.write_json(run / "validation_report.json", result)
-    print("Finished. Import the output ZIP with the dataset manager; this tool makes no Redis writes.")
+    print(f"Output ZIP: {output}")
+    print(f"Survey ID: {cfg.survey_id}")
     return result
 
 
 if __name__ == "__main__":
-    # Edit these paths and values, then click Run in VS Code. No argparse.
+    # Put one dataset_source_*.zip per selected session in this folder, then Run.
     WORKSPACE = Path(r"D:\_Download\DataLakeWS")
-    SITE_FOLDER = Path(r"D:\Data\_Action\_RunNMS\sitemap\DemoRoom\script_authoring")
+
+    SITE_FOLDER = Path(__file__).resolve().parents[1] / "sitemap" / "DemoRoom" / "script_authoring"
     CONFIG = Settings(
         workspace=WORKSPACE,
         layout_svg=SITE_FOLDER / "DemoRoom.svg",
         static_map_xlsm=SITE_FOLDER / "AutoLab_DemoRoom_Template.xlsm",
         grid_csv=SITE_FOLDER / "Grid_DemoRoom.csv",
-        output_zip=WORKSPACE / "output" / "DemoRoom_AX210_Stationary6m_partial_r1.zip",
-        # Keep the site UUID for all DemoRoom surveys.
+        output_zip=WORKSPACE,  # Replaced by the derived ZIP path.
         site_id="7b05bca7-3285-508f-82c5-cb7c69765417",
-        # This UUID identifies the test survey only. For a NEW survey, generate
-        # str(uuid.uuid4()) once and paste the result here. Retain it for revisions.
-        survey_id="6dfd1a10-2c45-4b7c-909c-83fa608f1b57",
+        survey_id="",
         expected_site="DemoRoom",
-        expected_experiment="DemoRoom_AX210_Stationary6m",
-        survey_title="DemoRoom AX210 Stationary 6-Minute Development Survey",
-        survey_revision=1,
-        revision_reason="Temporary partial dataset from stationary retest default__v000002",
-        layout_assertion="The supplied DemoRoom layout, restrictions, and grid apply to the stationary retest.",
-        ap_ids=("AP1", "AP4", "AP5", "AP6"),
-        timezone_name="Asia/Taipei", utc_offset_hours=8,
-        settling_seconds=45,
-        max_frame_age_seconds=30, max_robot_age_seconds=30, max_ap_age_seconds=60,
-        max_target_error_m=0.3,
-        tx_power_mode="unknown",  # Use "default" only when confirmed. Numeric dBm is never guessed.
-        macro_endpoints={},  # Optional known endpoints: {"mobility.in2out": (x, y), ...}.
+        expected_experiment="",
+        survey_title="",
+        layout_assertion="Selected sessions use the configured DemoRoom layout, restrictions and grid.",
     )
-    build_dataset(CONFIG)
+    build_dataset(CONFIG, automatic=True)
