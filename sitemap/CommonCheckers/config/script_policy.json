@@ -1,15 +1,226 @@
 {
-  "sta_mac_by_name": {
-    "twin-scout-alpha": "20:bd:1d:d6:1a:4b",
-    "twin-scout-bravo": "20:bd:1d:d9:4f:a4",
-    "twin-scout-charlie": "20:bd:1d:d6:17:fd",
-    "twin-scout-delta": "20:bd:1d:d9:40:68",
-    "twin-scout-echo": "20:bd:1d:d9:40:81",
-    "twin-scout-foxtrot": "20:bd:1d:d9:4f:72",
-    "twin-scout-golf": "20:bd:1d:d6:19:97",
-    "twin-scout-hotel": "20:bd:1d:d9:4f:bd",
-    "twin-scout-india": "20:bd:1d:d9:40:59",
-    "twin-scout-julia": "20:bd:1d:d5:12:f4"
+  "device_identity": {
+    "schema_version": 1,
+    "robots": {
+      "twin-scout-alpha": {
+        "label": "Alpha",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:d0:67:f3",
+            "label": "Alpha (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d6:1a:4b",
+            "label": "Alpha (AX210)"
+          }
+        }
+      },
+      "twin-scout-bravo": {
+        "label": "Bravo",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:3f:7b:51",
+            "label": "Bravo (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d9:4f:a4",
+            "label": "Bravo (AX210)"
+          }
+        }
+      },
+      "twin-scout-charlie": {
+        "label": "Charlie",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:d0:67:82",
+            "label": "Charlie (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d6:17:fd",
+            "label": "Charlie (AX210)"
+          }
+        }
+      },
+      "twin-scout-delta": {
+        "label": "Delta",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:d0:60:97",
+            "label": "Delta (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d9:40:68",
+            "label": "Delta (AX210)"
+          }
+        }
+      },
+      "twin-scout-echo": {
+        "label": "Echo",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:3f:91:31",
+            "label": "Echo (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d9:40:81",
+            "label": "Echo (AX210)"
+          }
+        }
+      },
+      "twin-scout-foxtrot": {
+        "label": "Foxtrot",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:3f:83:02",
+            "label": "Foxtrot (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d9:4f:72",
+            "label": "Foxtrot (AX210)"
+          }
+        }
+      },
+      "twin-scout-golf": {
+        "label": "Golf",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:3f:87:64",
+            "label": "Golf (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d6:19:97",
+            "label": "Golf (AX210)"
+          }
+        }
+      },
+      "twin-scout-hotel": {
+        "label": "Hotel",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:3f:8f:d6",
+            "label": "Hotel (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d9:4f:bd",
+            "label": "Hotel (AX210)"
+          }
+        }
+      },
+      "twin-scout-india": {
+        "label": "India",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:d0:67:42",
+            "label": "India (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d9:40:59",
+            "label": "India (AX210)"
+          }
+        }
+      },
+      "twin-scout-julia": {
+        "label": "Julia",
+        "interfaces": {
+          "control": {
+            "mac": "2c:cf:67:3f:90:f1",
+            "label": "Julia (native)"
+          },
+          "payload": {
+            "mac": "20:bd:1d:d5:12:f4",
+            "label": "Julia (AX210)"
+          }
+        }
+      }
+    },
+    "aps": {
+      "AP1": {
+        "fronthaul": {
+          "6G": "ac:91:9b:ff:f8:c1",
+          "5G": "ae:91:9b:ff:fa:c0",
+          "2.4G": "ae:91:9b:ff:fb:bf"
+        },
+        "backhaul": {
+          "6G": "ac:91:9b:ff:f8:c0",
+          "5G": "ae:91:9b:ff:fa:bf",
+          "2.4G": "ae:91:9b:ff:fb:be"
+        }
+      },
+      "AP2": {
+        "fronthaul": {
+          "6G": "ac:91:9b:ff:f8:d1",
+          "5G": "ae:91:9b:ff:fa:d0",
+          "2.4G": "ae:91:9b:ff:fb:cf"
+        },
+        "backhaul": {
+          "6G": "ac:91:9b:ff:f8:d0",
+          "5G": "ae:91:9b:ff:fa:cf",
+          "2.4G": "ae:91:9b:ff:fb:ce"
+        }
+      },
+      "AP3": {
+        "fronthaul": {
+          "6G": "ac:91:9b:ff:f9:61",
+          "5G": "ae:91:9b:ff:fb:60",
+          "2.4G": "ae:91:9b:ff:fc:5f"
+        },
+        "backhaul": {
+          "6G": "ac:91:9b:ff:f9:60",
+          "5G": "ae:91:9b:ff:fb:5f",
+          "2.4G": "ae:91:9b:ff:fc:5e"
+        }
+      },
+      "AP4": {
+        "fronthaul": {
+          "6G": "b8:82:f2:45:f4:99",
+          "5G": "ba:82:f2:45:f6:98",
+          "2.4G": "ba:82:f2:45:f7:97"
+        },
+        "backhaul": {
+          "6G": "b8:82:f2:45:f4:98",
+          "5G": "ba:82:f2:45:f6:97",
+          "2.4G": "ba:82:f2:45:f7:96"
+        }
+      },
+      "AP5": {
+        "fronthaul": {
+          "6G": "b8:82:f2:45:f3:a9",
+          "5G": "ba:82:f2:45:f5:a8",
+          "2.4G": "ba:82:f2:45:f6:a7"
+        },
+        "backhaul": {
+          "6G": "b8:82:f2:45:f3:a8",
+          "5G": "ba:82:f2:45:f5:a7",
+          "2.4G": "ba:82:f2:45:f6:a6"
+        }
+      },
+      "AP6": {
+        "fronthaul": {
+          "6G": "b8:82:f2:45:f5:b9",
+          "5G": "ba:82:f2:45:f7:b8",
+          "2.4G": "ba:82:f2:45:f8:b7"
+        },
+        "backhaul": {
+          "6G": "b8:82:f2:45:f5:b8",
+          "5G": "ba:82:f2:45:f7:b7",
+          "2.4G": "ba:82:f2:45:f8:b6"
+        }
+      }
+    },
+    "nms": {
+      "f4:3b:d8:65:eb:f4": {
+        "label": "Office"
+      },
+      "ac:19:8e:9d:48:83": {
+        "label": "DemoRoom"
+      },
+      "90:de:80:2d:56:fe": {
+        "label": "House"
+      },
+      "7c:2a:31:2f:99:3c": {
+        "label": "TestNMS"
+      }
+    }
   },
   "schema_version": 1,
   "policy_name": "common_script_policy",
@@ -331,37 +542,5 @@
   "min_seconds_after_report_location_before_first_move": 60,
   "global_min_seconds_between_moving_mobility_commands": 60,
   "concurrent_movement_min_path_separation_m": 1.0,
-  "max_single_mobility_move_distance_m": 3.0,
-  "backhaul_mac_by_ap_band": {
-    "AP1": {
-      "6G": "ac:91:9b:ff:f8:c0",
-      "5G": "ae:91:9b:ff:fa:bf",
-      "2.4G": "ae:91:9b:ff:fb:be"
-    },
-    "AP2": {
-      "6G": "ac:91:9b:ff:f8:d0",
-      "5G": "ae:91:9b:ff:fa:cf",
-      "2.4G": "ae:91:9b:ff:fb:ce"
-    },
-    "AP3": {
-      "6G": "ac:91:9b:ff:f9:60",
-      "5G": "ae:91:9b:ff:fb:5f",
-      "2.4G": "ae:91:9b:ff:fc:5e"
-    },
-    "AP4": {
-      "6G": "b8:82:f2:45:f4:98",
-      "5G": "ba:82:f2:45:f6:97",
-      "2.4G": "ba:82:f2:45:f7:96"
-    },
-    "AP5": {
-      "6G": "b8:82:f2:45:f3:a8",
-      "5G": "ba:82:f2:45:f5:a7",
-      "2.4G": "ba:82:f2:45:f6:a6"
-    },
-    "AP6": {
-      "6G": "b8:82:f2:45:f5:b8",
-      "5G": "ba:82:f2:45:f7:b7",
-      "2.4G": "ba:82:f2:45:f8:b6"
-    }
-  }
+  "max_single_mobility_move_distance_m": 3.0
 }

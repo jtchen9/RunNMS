@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON = ROOT / 'sitemap' / 'CommonCheckers'
 sys.path.insert(0, str(COMMON))
 from checker.operator_args import normalize_operator_args
+from checker.device_identity import backhaul_macs
 from checker.argument_rules import check_command_arguments
 from checker.script_model import ScriptRow
 
@@ -50,7 +51,7 @@ class OperatorTests(unittest.TestCase):
         return self.env['_cmd_enqueue_core'](scanner, cmd)
 
     def test_all_18_mappings_and_case(self):
-        for ap, bands in POLICY['backhaul_mac_by_ap_band'].items():
+        for ap, bands in backhaul_macs(POLICY).items():
             for band, mac in bands.items():
                 scanner='AP2' if ap=='AP1' else 'AP1'
                 args={'target_ap':ap.lower(), 'band':' '+band.lower()+' '}

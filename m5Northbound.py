@@ -11,6 +11,7 @@ from datetime import timedelta
 
 import config
 import utility
+from nms_device_identity import startup_identity
 from m8mobility_state_store import key_pose, key_state, KEY_STOP
 import urllib3
 if not getattr(config, "WEB_VERIFY_TLS", True):
@@ -1016,6 +1017,7 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
 
 
 def _post_report_status(snapshot: Dict[str, Any]) -> Tuple[bool, str, List[Dict[str, Any]]]:
+    snapshot = startup_identity.attach(snapshot)
     try:
         config.r.set(config.KEY_NB_LAST_STATUS_PAYLOAD, json.dumps(snapshot, ensure_ascii=False))
         config.r.expire(config.KEY_NB_LAST_STATUS_PAYLOAD, config.NB_DEBUG_TTL_SEC)
@@ -1030,8 +1032,10 @@ def _post_report_status(snapshot: Dict[str, Any]) -> Tuple[bool, str, List[Dict[
             timeout=10,
             verify=getattr(config, "WEB_VERIFY_TLS", True),
         )
+        resp.raise_for_status()
         j = resp.json()
         if isinstance(j, dict) and j.get("status") == "ok":
+            startup_identity.acknowledge(j)
             cmds = j.get("commands") or []
             if not isinstance(cmds, list):
                 cmds = []

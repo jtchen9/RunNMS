@@ -744,11 +744,13 @@ def _resolve_ap_sta_alias(action: str, args: Any) -> Any:
     policy_path = Path(__file__).resolve().parent / "sitemap" / "CommonCheckers" / "config" / "script_policy.json"
     try:
         policy = json.loads(policy_path.read_text(encoding="utf-8-sig"))
-        mapping = policy["sta_mac_by_name"]
-        if not isinstance(mapping, dict) or not mapping:
-            raise ValueError("sta_mac_by_name must be a non-empty object")
-    except (OSError, ValueError, KeyError, TypeError):
-        raise HTTPException(status_code=500, detail="unable to load sta_mac_by_name from shared script_policy.json")
+        common_dir = policy_path.parent.parent
+        if str(common_dir) not in sys.path:
+            sys.path.insert(0, str(common_dir))
+        from checker.device_identity import payload_macs
+        mapping = payload_macs(policy)
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(status_code=500, detail="unable to load device_identity from shared script_policy.json")
     mapped = mapping.get(name)
     if mapped is None:
         raise HTTPException(status_code=400, detail=f"unknown sta: {name}")

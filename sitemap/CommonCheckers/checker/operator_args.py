@@ -1,6 +1,8 @@
 """Shared public argument normalization; does not mutate caller arguments."""
 import re
 
+from .device_identity import backhaul_macs
+
 _MAC = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
 
 
@@ -24,7 +26,7 @@ def normalize_operator_args(scanner, action, args, policy):
     friendly = "target_ap" in args or "band" in args
     if friendly and "backhaul_mac" in args:
         raise ValueError("use target_ap + band OR backhaul_mac, not both")
-    mapping = policy.get("backhaul_mac_by_ap_band", {})
+    mapping = backhaul_macs(policy)
     if friendly:
         ap, band = args.get("target_ap"), args.get("band")
         if not isinstance(ap, str) or not isinstance(band, str):

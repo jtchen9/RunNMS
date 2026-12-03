@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 
 from .script_model import ScriptRow
 from .operator_args import normalize_operator_args
+from .device_identity import payload_macs
 
 
 _MAC_ADDRESS_RE = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
@@ -290,27 +291,30 @@ def check_command_arguments(
                 continue
 
             if format_name == "robot_alias":
-                mapping = policy.get("sta_mac_by_name")
+                try:
+                    mapping = payload_macs(policy)
+                except ValueError:
+                    mapping = None
                 name = value.strip().lower()
                 mapped = mapping.get(name) if isinstance(mapping, dict) else None
                 if not isinstance(mapping, dict) or not mapping:
                     issues.append(_row_issue(
                         row, code="COMMAND_STA_POLICY_INVALID",
-                        message="Shared policy sta_mac_by_name is missing or invalid.",
-                        suggestion="Restore sta_mac_by_name in script_policy.json.",
+                        message="Shared policy device_identity is missing or invalid.",
+                        suggestion="Restore device_identity in script_policy.json.",
                     ))
                 elif name not in mapping:
                     issues.append(_row_issue(
                         row, code="COMMAND_STA_UNKNOWN",
                         message=f"Unknown robot alias: {value!r}.",
-                        suggestion="Use a robot alias from script_policy.json sta_mac_by_name.",
+                        suggestion="Use a robot alias from script_policy.json device_identity.robots.",
                         field=field_name,
                     ))
                 elif not isinstance(mapped, str) or not _MAC_ADDRESS_RE.fullmatch(mapped.strip()):
                     issues.append(_row_issue(
                         row, code="COMMAND_STA_POLICY_INVALID",
                         message=f"Invalid MAC configured for robot alias: {name}.",
-                        suggestion="Correct this alias in script_policy.json sta_mac_by_name.",
+                        suggestion="Correct this alias in script_policy.json device_identity.robots.",
                         field=field_name,
                     ))
             elif format_name == "mac_address" and not _MAC_ADDRESS_RE.fullmatch(value.strip()):
