@@ -89,10 +89,25 @@ class BeaconCatalog:
             return None, 'not_beacon'
         if entry.get('phy') != 'legacy':
             return None, 'unsupported_beacon_phy'
-        binding = self.bindings.get(str(entry.get('bssid', '')).lower())
+        bssid = str(entry.get('bssid', '')).lower()
+        transmitter = str(entry.get('transmitter') or bssid).lower()
+        binding = self.bindings.get(transmitter)
         if not binding:
             return None, 'unknown_bssid'
         radio = binding['radio']
+        if transmitter != bssid:
+            index = entry.get('mbssid_index')
+            indicator = entry.get('mbssid_max_indicator')
+            if (type(indicator) is not int or not 1 <= indicator <= 8
+                    or type(index) is not int or not 1 <= index < 1 << indicator):
+                return None, 'mbssid_binding_mismatch'
+            address = int(transmitter.replace(':', ''), 16)
+            mask = (1 << indicator) - 1
+            derived = ((address & ~mask) | ((address + index) & mask)).to_bytes(6, 'big').hex(':')
+            advertised = self.bindings.get(bssid)
+            if bssid != derived or (advertised is not None
+                    and (advertised['ap_id'] != binding['ap_id'] or advertised['radio'] is not radio)):
+                return None, 'mbssid_binding_mismatch'
         if number(entry.get('reported_frequency_mhz')) != radio['primary_mhz'] or number(entry.get('profile_primary_mhz')) != radio['primary_mhz']:
             return None, 'primary_frequency_mismatch'
         rate = number(entry.get('legacy_rate_mbps'))
@@ -111,6 +126,7 @@ class BeaconCatalog:
             return None, 'configured_power_limit_requires_review'
         per_chain = next(iter(values))
         return {'ap_id': binding['ap_id'], 'band': radio['band'], 'family': family,
+                'transmitter_bssid': transmitter, 'advertised_bssid': bssid,
                 'selection': 'uniform_four_chain_target_across_legacy_family',
                 'candidate_rate_codes': [r['rate_code'] for r in rows],
                 'assumed_tx_chains': 4, 'target_per_chain_dbm': per_chain,
