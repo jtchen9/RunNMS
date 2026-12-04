@@ -82,7 +82,7 @@ class BeaconCatalog:
         self.bindings[bssid] = {'ap_id': ap, 'snapshot': snapshot, 'radio': radio,
                                 'beacon_lut_id': profile, 'provenance': provenance}
 
-    def lookup(self, entry):
+    def lookup(self, entry, *, controller_primaries=()):
         if entry.get('exclusion'):
             return None, 'excluded_raw_frame'
         if number(entry.get('subtype')) != 8:
@@ -108,8 +108,20 @@ class BeaconCatalog:
             if bssid != derived or (advertised is not None
                     and (advertised['ap_id'] != binding['ap_id'] or advertised['radio'] is not radio)):
                 return None, 'mbssid_binding_mismatch'
-        if number(entry.get('reported_frequency_mhz')) != radio['primary_mhz'] or number(entry.get('profile_primary_mhz')) != radio['primary_mhz']:
-            return None, 'primary_frequency_mismatch'
+        measured_primary = number(entry.get('reported_frequency_mhz'))
+        profile_primary = number(entry.get('profile_primary_mhz'))
+        table_primary = radio['primary_mhz']
+        configuration_check = 'primary_frequency_checked_other_settings_assumed_unchanged'
+        if measured_primary != table_primary or profile_primary != table_primary:
+            interface = radio['interfaces'][0]
+            width, center = interface['width_mhz'], interface['center1_mhz']
+            subchannels = range(center - width // 2 + 10, center + width // 2, 20)
+            if not (radio['band'] == '5G' and measured_primary == profile_primary
+                    and measured_primary in controller_primaries
+                    and number(entry.get('profile_width_mhz')) == 20
+                    and measured_primary in subchannels and table_primary in subchannels):
+                return None, 'primary_frequency_mismatch'
+            configuration_check = 'controller_primary_same_table_block_target_assumed_unchanged'
         rate = number(entry.get('legacy_rate_mbps'))
         family = next((name for name, rates in RATES.items() if rate in rates), None)
         if not family or (family == 'CCK' and radio['band'] != '2.4G'):
@@ -138,7 +150,9 @@ class BeaconCatalog:
                 'source_captured_at_utc': snapshot['document']['captured_at_utc'],
                 'assignment_provenance': binding['provenance'],
                 'ap_configured_width_mhz': radio['interfaces'][0]['width_mhz'],
-                'configuration_check': 'primary_frequency_checked_other_settings_assumed_unchanged',
+                'configuration_check': configuration_check,
+                'measured_primary_mhz': measured_primary,
+                'table_primary_mhz': table_primary,
                 'power_basis': 'aggregate_target_not_measured_power_or_verified_eirp'}, ''
 
 
@@ -155,7 +169,7 @@ def shifted(stats, offset):
     return result
 
 
-def normalize_measurements(measurements, catalog, reference_total_dbm=20.0):
+def normalize_measurements(measurements, catalog, reference_total_dbm=20.0, *, controller_primaries=()):
     require(measurements.get('schema') == 'ax210-monitor-survey-1', 'Unsupported survey schema')
     require(measurements.get('normalization_applied') is False, 'Input must be raw measurements')
     reference = number(reference_total_dbm)
@@ -164,7 +178,10 @@ def normalize_measurements(measurements, catalog, reference_total_dbm=20.0):
     output['schema'] = 'ax210-normalized-beacon-survey-1'
     counts = {}
     for row in output['entries']:
-        target, reason = catalog.lookup(row)
+        if controller_primaries:
+            target, reason = catalog.lookup(row, controller_primaries=controller_primaries)
+        else:
+            target, reason = catalog.lookup(row)
         status = reason or 'normalized'
         counts[status] = counts.get(status, 0) + 1
         row['normalization'] = {'status': status}

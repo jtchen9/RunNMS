@@ -38,13 +38,25 @@ def validate(report):
     return report
 
 
+def verified_controller_primaries(report):
+    manifest = report.get('capture_manifest')
+    if not isinstance(manifest, dict) or not isinstance(manifest.get('captures'), list):
+        return set()
+    return {capture['primary_mhz'] for capture in manifest['captures']
+            if isinstance(capture, dict) and capture.get('controller_primary') is True
+            and capture.get('tuning_verified') is True and capture.get('capture_rc') == 0
+            and type(capture.get('primary_mhz')) is int and 5000 < capture['primary_mhz'] < 5925
+            and capture.get('width_mhz') == 20 and capture.get('center_mhz') == capture['primary_mhz']}
+
+
 def normalize(report, catalog=None):
     validate(report)
     out = copy.deepcopy(report)
     # Never reject raw measurements just because AP tables need updating.
     try:
         catalog = catalog or BeaconCatalog()
-        result = normalize_measurements(out['measurements'], catalog)
+        result = normalize_measurements(
+            out['measurements'], catalog, controller_primaries=verified_controller_primaries(out))
     except Exception as exc:
         result = out['measurements']
         result['normalization_summary'] = {'error': str(exc), 'counts': {'normalization_unavailable': len(result['entries'])}}
