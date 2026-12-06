@@ -2383,7 +2383,9 @@ def _notify_web_experiment_finalize(fields: Dict[str, Any]) -> Dict[str, Any]:
         "lab_id": fields.get("lab_id") or _nms_lab_id(),
         "experiment_id": fields.get("experiment_id") or "",
         "session_id": fields.get("session_id") or "default",
-        "finalized_at": utility.local_ts(),
+        "finalized_at": (utility.parse_local_dt(fields["end_at"]) + timedelta(
+            seconds=int(getattr(config, "NORTHBOUND_EXPERIMENT_WRAPUP_SEC", 120))
+        )).strftime("%Y-%m-%d-%H:%M:%S"),
         "final_state": "completed",
         "result": "success",
         "reason": "planned_experiment_finished_after_wrapup",
@@ -2565,3 +2567,4 @@ def cmd_preparation_status() -> Dict[str, Any]:
             "phase": d["runtime"]["phase"], "released": d["runtime"]["released"],
             "cancel_requested": d["runtime"]["cancel_requested"],
             "delivery_blocked": d["blocked"], "last_delivery": d["last_delivery"]}
+
