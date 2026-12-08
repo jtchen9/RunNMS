@@ -29,6 +29,9 @@ from m8mobility_state_store import key_report, key_time, key_state, key_pose, _s
 
 router = APIRouter()
 
+from nms_battery_api import router as battery_router
+router.include_router(battery_router)
+
 
 # ==================
 # 4) Commands
@@ -2552,9 +2555,17 @@ async def cmd_load_csv_file(
     csv_file: UploadFile = File(..., description="Commands A-E; F/G reminders; initial robot/xy I/J; H is display-only. NMS assigns t0 after preparation."),
     initial_poses_file: Optional[UploadFile] = File(None, description="Obsolete: omit this field. Use I/J in the single command CSV."),
     session_id: Optional[str] = Form(None),
+    initial_battery_percentages: Optional[str] = Form(
+        None,
+        description="Optional initial percentages. Short names or full roster IDs are accepted. Remove robots not participating. Leave blank / Send empty value for no initial readings.",
+        json_schema_extra={"example": '{"alpha": 100, "bravo": 100, "charlie": 100, "delta": 100}'},
+    ),
+    battery_profile: str = Form("heavy", description="Battery consumption default: heavy (16 hours) or light (21 hours)."),
 ) -> Dict[str, Any]:
     from nms_preparation_registration import register
-    return await register(csv_file, initial_poses_file, session_id)
+    return await register(csv_file, initial_poses_file, session_id,
+                          initial_battery_percentages=initial_battery_percentages,
+                          battery_profile=battery_profile)
 
 
 @router.get("/cmd/_preparation", tags=["4 Commands (Polling)"])

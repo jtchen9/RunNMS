@@ -111,7 +111,8 @@ def compile_operations(manifest,start,identity):
     return ops
 
 
-async def register(csv_file,initial_poses_file,session_id):
+async def register(csv_file,initial_poses_file,session_id,*,
+                   initial_battery_percentages=None,battery_profile="heavy"):
     import asyncio
     import config,utility,m4Commands,m8mobility
     import nms_experiment_completion as completion
@@ -130,6 +131,9 @@ async def register(csv_file,initial_poses_file,session_id):
     except ValueError as e:raise HTTPException(422,str(e)) from e
     names=sorted({c["scanner"] for c in manifest["commands"]}|{p["scanner"] for p in manifest["initial_positions"]})
     for name in names:m4Commands.m1Registry.require_whitelisted(name)
+    from nms_battery_api import registration_inputs, initialize_registration
+    battery_robots=sorted({p["scanner"] for p in manifest["initial_positions"]})
+    battery_initial=registration_inputs(initial_battery_percentages,battery_profile,battery_robots)
     from nms_preparation_policy import mobility_positions
     if mobility_positions(manifest):
         routes,preview=await asyncio.to_thread(m4Commands._registration_route_previews,raw,planned_poses_csv(manifest))
@@ -145,6 +149,7 @@ async def register(csv_file,initial_poses_file,session_id):
                 if m8mobility._get_state(scanner) not in ("s0idle","s7stopped"):
                     raise HTTPException(409,"Robot still has active work: "+scanner)
             uid=uuid.uuid4().hex;now=utility.local_ts()
+            initialize_registration(uid,battery_robots,battery_initial,battery_profile,now)
             fields=dict(nms_id=m4Commands._nms_lab_id(),lab_id=m4Commands._nms_lab_id(),experiment_id=Path(filename).stem,
                         session_id=session_id or "default",registered_at=now,command_count=len(manifest["commands"]),
                         public_validation_json=json.dumps(validation,ensure_ascii=False),

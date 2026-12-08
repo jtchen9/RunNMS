@@ -992,7 +992,7 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
     if traffic_events is None:
         traffic_events = []
 
-    return {
+    snapshot = {
         "nms_location": dict(config.NMS_LOCATION),
         "schema_version": 2,
         "report_type": "nms_status",
@@ -1014,6 +1014,10 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
         "robots": robot_states,
         "traffic_events": traffic_events,
     }
+
+    from nms_battery_report import attach_battery_estimates
+    attach_battery_estimates(snapshot)
+    return snapshot
 
 
 def _post_report_status(snapshot: Dict[str, Any]) -> Tuple[bool, str, List[Dict[str, Any]]]:
