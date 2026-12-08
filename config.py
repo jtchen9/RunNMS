@@ -3,9 +3,20 @@ import json
 import redis
 import socket
 
-# Unique identity of this NMS/lab instance.
-# Used as lab_id in experiment registration and northbound reports.
-NMS_NAME = "DemoRoom"
+# One NMS per site. Hostnames are matched case-insensitively.
+# Both report identities must come from this mapping.
+NMS_SITE_BY_HOSTNAME = {
+    "jt-lab": "DemoRoom",
+    "jt-home": "DemoRoom",    # Later: TinyHome
+    "jt-office": "DemoRoom",  # Later: SharedOffice
+}
+hostname = socket.gethostname()
+try:
+    NMS_NAME = NMS_SITE_BY_HOSTNAME[hostname.strip().lower()]
+except KeyError:
+    raise RuntimeError(
+        f"Unknown NMS hostname {hostname!r}; add it to NMS_SITE_BY_HOSTNAME in config.py"
+    ) from None
 # Fixed NMS coordinates in metres in the site map frame; None means unknown.
 NMS_LOCATION = {"mode": "fixed", "x": 5.9, "y": 2.8, "z": None}
 
@@ -76,7 +87,7 @@ MOBILITY_LINK_CHECK_SEC = 10
 # ------------------
 # 5) Northbound (NMS → Web Server)
 # ------------------
-NMS_ID: str = "DemoRoom"
+NMS_ID: str = NMS_NAME
 WEB_API_KEY: str = ""  # optional in early dev
 
 WEB_NMS_UPLOAD_URL: str = f"{WEB_BASE}/nms/upload_scan_batch"
@@ -166,7 +177,6 @@ TRAFFIC_LOCAL_SERVER_ENABLED = True
 # TRAFFIC_SERVER_PORTS = list(range(5200, 5210))
 
 TRAFFIC_LOCAL_IPERF3_BIN = r"D:\Data\Software\iperf3\iperf3.exe"
-hostname = socket.gethostname()
 TRAFFIC_LOCAL_INTERFACE_ALIAS = (
     "乙太網路 12"
     if hostname.lower() == "jt-home"
