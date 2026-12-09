@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 METHOD = "scheduled_settling_prior_status_v1"
 COLUMNS = "survey_id survey_revision source_session_ref scan_id robot_id scan_time scan_time_original visit_id grid_id intended_x_m intended_y_m estimated_x_m estimated_y_m estimated_heading_deg location_mode distance_to_target_m interval_kind script_offset_s qualified exclusion_reason qualification_method ap_id radio_id band observation_status rssi_dbm bssid ssid channel_id center_frequency_mhz channel_width_mhz radio_settings_id tx_power_dbm tx_power_mode tx_power_reference radio_metadata_source radio_metadata_time scan_metadata_json observation_metadata_json".split()
 BANDS = {"2.4g": ("24G", "2.4GHz"), "5g": ("5G", "5GHz"), "6g": ("6G", "6GHz")}
@@ -107,6 +107,38 @@ def mac(value):
     if not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", value):
         return ""
     return value
+
+
+class AttemptSelection:
+    """One export per execution attempt, not one per user-facing session ID.
+
+    session_uid already identifies a versioned attempt (e.g. default__v000005).
+    Keep it unchanged. Registration identity, when recorded, also prevents two
+    checkpoints of one registration from being included under different UIDs.
+    """
+    def __init__(self):
+        self.uids = set()
+        self.registrations = set()
+
+    def add(self, metadata, registration_uid=None):
+        fields = ("site_id", "experiment_id", "session_uid")
+        for field in fields:
+            value = metadata.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Missing or invalid attempt identity: {field}")
+        scope = (metadata["site_id"], metadata["experiment_id"])
+        uid_key = (*scope, metadata["session_uid"])
+        if registration_uid is not None and (
+                not isinstance(registration_uid, str) or not registration_uid.strip()):
+            raise ValueError("Invalid registration_uid in attempt identity")
+        registration_key = (*scope, registration_uid) if registration_uid is not None else None
+        if uid_key in self.uids or (registration_key is not None and registration_key in self.registrations):
+            raise ValueError(
+                f"Duplicate attempt export: {metadata['session_uid']}. Select exactly one ZIP/checkpoint "
+                "per attempt; do not include partial and final exports of the same attempt together.")
+        self.uids.add(uid_key)
+        if registration_key is not None:
+            self.registrations.add(registration_key)
 
 
 @dataclass
@@ -361,7 +393,7 @@ def export_dataset(cfg: Settings):
         reasons = Counter()
         covered = set()
         source_sessions, settings, placements, ap_records = [], {}, {}, {}
-        all_times, seen_sessions, seen_scans = [], set(), {}
+        all_times, selected_attempts, seen_scans = [], AttemptSelection(), {}
         warnings = ["Quality uses scheduled settling and prior status, not execution traces or confirmed stationary intervals.",
                     "Source scan timestamp acquisition semantics are not supplied; preserved as reported.",
                     "Absent expected BSSIDs use invalid with a reason: physical scan scope/completion is not recorded."]
@@ -385,9 +417,7 @@ def export_dataset(cfg: Settings):
                 if summary.get("site_id") != cfg.expected_site or summary.get("experiment_id") != cfg.expected_experiment:
                     raise ValueError("Selected sessions must have the configured site and experiment name")
                 session_id, uid = str(summary["session_id"]), summary["session_uid"]
-                if session_id in seen_sessions:
-                    raise ValueError(f"Select exactly one export/version for session {session_id}; do not include partial and final copies together")
-                seen_sessions.add(session_id)
+                selected_attempts.add(summary, spec.session_meta.get("registration_uid"))
                 session_ref = identity("session_", [cfg.expected_site, cfg.expected_experiment, uid])
                 source_dir = "sources/" + session_ref
                 sources = [keep_file(spec.event_zip, source_dir + "/dataset_source.zip"), keep_file(spec.command_csv, source_dir + "/CommandSheet.csv")]

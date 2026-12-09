@@ -1,6 +1,6 @@
 """NMS offline radiomap exporter. Edit __main__, then Run in VS Code.
 
-Inputs: session-source ZIPs in one folder, a standard SVG, a documented
+Inputs: one source ZIP per selected attempt/version in one folder, a standard SVG, a documented
 StaticMap XLSM and an x,y CSV. Python 3.10+ standard library only.
 Does not connect to Redis, start NMS, execute VBA, or control robots.
 """
@@ -293,16 +293,14 @@ def build_dataset(cfg: Settings, *, automatic=False):
                    and (not automatic or p.name.lower().startswith("dataset_source_")))
     if not paths:
         raise ValueError("Put the DataLake dataset_source_*.zip downloads in the workspace root")
-    selected, sessions = set(), []
+    selected, sessions = core.AttemptSelection(), []
     for path in paths:
         manifest, meta, command = source_bundle(path, cfg)
         if automatic and not cfg.expected_experiment:
             cfg = replace(cfg, expected_experiment=manifest["experiment_id"])
-        key = str(manifest["session_id"])
-        if key in selected:
-            raise ValueError(f"Select exactly one ZIP per session. Session {key} appears more than once; move the unwanted version out of the workspace.")
-        selected.add(key); sessions.append((path, manifest, meta, command))
-        print(f"Session {key}: {manifest['session_uid']}; state={meta.get('state', 'unknown')}; result={meta.get('final_result', 'unknown')}")
+        selected.add(manifest, manifest.get("registration_uid"))
+        sessions.append((path, manifest, meta, command))
+        print(f"Session {manifest['session_id']}, attempt {manifest['session_uid']}; state={meta.get('state', 'unknown')}; result={meta.get('final_result', 'unknown')}")
     if automatic:
         identity = json.dumps([cfg.expected_site, cfg.expected_experiment], ensure_ascii=False)
         survey_id = str(uuid.uuid5(uuid.UUID(cfg.site_id), identity))
@@ -353,7 +351,7 @@ def _export_selected(cfg, sessions, run, output):
         max_ap_age_seconds=cfg.max_ap_age_seconds, max_target_error_m=cfg.max_target_error_m,
         tx_power_mode=cfg.tx_power_mode, layout_assertion=cfg.layout_assertion, macro_endpoints=cfg.macro_endpoints,
         raw_assets=((cfg.static_map_xlsm, "sources/site/StaticMap.xlsm"), (cfg.grid_csv, "sources/site/Grid.csv")))
-    print(f"Site {cfg.expected_site}: {count} grid points; {len(specs)} selected sessions")
+    print(f"Site {cfg.expected_site}: {count} grid points; {len(specs)} selected attempts")
     result = core.export_dataset(core_cfg)
     print(f"Output ZIP: {output}")
     print(f"Survey ID: {cfg.survey_id}")
@@ -361,7 +359,9 @@ def _export_selected(cfg, sessions, run, output):
 
 
 if __name__ == "__main__":
-    # Put one dataset_source_*.zip per selected session in this folder, then Run.
+    # Put one dataset_source_*.zip per selected attempt/version here, then Run.
+    # Different versions of the same session (e.g. v5 and v7) may both contribute.
+    # Never include two checkpoints/downloads of the same attempt, even if renamed.
     WORKSPACE = Path(r"D:\_Download\DataLakeWS")
 
     SITE_FOLDER = Path(__file__).resolve().parents[1] / "sitemap" / "DemoRoom" / "script_authoring"
