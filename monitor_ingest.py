@@ -1,7 +1,6 @@
 """Validate, normalize and durably queue versioned dual-chain survey reports."""
 import copy
 import datetime as dt
-import hashlib
 import json
 import math
 import re
@@ -155,26 +154,21 @@ def chunks(item, limit):
     return parts
 
 
-# Deduplication and every report fragment commit together. Retrying an uncertain
-# HTTP response cannot enqueue the same capture again. No queue truncation here.
+# Queue all parts and publish the latest summary together. The northbound
+# sender retains the queued parts until the backend acknowledges delivery.
+LATEST_TTL_SECONDS = 48 * 3600
+
 ACCEPT_LUA = '''
-local old = redis.call('GET', KEYS[1])
-if old then
-  if old ~= ARGV[1] then return -1 end
-  return 0
-end
 for i=4,#ARGV do
-  redis.call('XADD', KEYS[2], '*', 'received_at', ARGV[2], 'payload_text', ARGV[i])
+  redis.call('XADD', KEYS[1], '*', 'received_at', ARGV[1], 'payload_text', ARGV[i])
 end
-redis.call('SET', KEYS[1], ARGV[1], 'EX', 2592000)
-redis.call('SET', KEYS[3], ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
 return 1
 '''
 
 
 def accept(report, scanner, config, received_at):
     validate(report)
-    digest = hashlib.sha256(dumps(report).encode()).hexdigest()
     normalized = normalize(report)
     item = make_item(normalized, scanner, received_at)
     parts = chunks(item, max(1024, int(config.UPLOAD_BATCH_MAX_BYTES) - 20000))
@@ -189,10 +183,7 @@ def accept(report, scanner, config, received_at):
                      'observations': [{k: r.get(k) for k in ('bssid', 'ssid', 'freq', 'RSSI_0', 'RSSI_1',
                          'normalized_RSSI_0', 'normalized_RSSI_1', 'samples_0', 'samples_1',
                          'paired_samples', 'normalization_status')} for r in item['entries']]})
-    rc = int(config.r.eval(ACCEPT_LUA, 3, 'nms:monitor:receipt:' + scanner + ':' + report['report_id'],
-                           key, 'nms:monitor:latest:' + scanner,
-                           digest, received_at, summary, *payloads))
-    if rc < 0:
-        raise ValueError('report_id reused with different contents')
-    return {'status': 'accepted', 'report_id': report['report_id'], 'duplicate': rc == 0,
+    config.r.eval(ACCEPT_LUA, 2, key, 'nms:monitor:latest:' + scanner,
+                  received_at, summary, LATEST_TTL_SECONDS, *payloads)
+    return {'status': 'accepted', 'report_id': report['report_id'], 'duplicate': False,
             'parts': len(parts)}

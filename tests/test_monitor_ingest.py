@@ -71,15 +71,15 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(entry['normalization_status'],'unknown_bssid')
         self.assertIsNone(entry['normalized_RSSI_0'])
 
-    def test_actual_lua_retries_do_not_duplicate_and_conflicting_id_is_rejected(self):
-        source=report()
-        self.assertFalse(ingest.accept(source,'echo',self.cfg,'now')['duplicate'])
-        self.assertTrue(ingest.accept(source,'echo',self.cfg,'later')['duplicate'])
-        self.assertEqual(self.db.xlen('uplink:echo'),1)
-        source['status']='partial'
-        with self.assertRaisesRegex(ValueError,'reused'):
-            ingest.accept(source,'echo',self.cfg,'later')
-        self.assertEqual(self.db.xlen('uplink:echo'),1)
+    def test_retry_queues_report_without_a_local_receipt(self):
+        source = report()
+        ingest.accept(source, 'echo', self.cfg, 'now')
+        ingest.accept(source, 'echo', self.cfg, 'later')
+        self.assertEqual(self.db.xlen('uplink:echo'), 2)
+        self.assertEqual(list(self.db.scan_iter('nms:monitor:receipt:*')), [])
+        self.assertTrue(self.db.exists('nms:monitor:latest:echo'))
+        self.assertIn(self.db.ttl('nms:monitor:latest:echo'), (172799, 172800))
+        self.assertEqual(self.db.ttl('uplink:echo'), -1)
 
     def test_large_report_chunks_atomically_and_reassembles_for_export(self):
         source=report(); row=source['measurements']['entries'][0]
@@ -110,7 +110,7 @@ class IngestTests(unittest.TestCase):
         self.assertIsNone(entry['normalized_RSSI_0'])
         self.assertEqual(entry['normalization_status'],'normalization_unavailable')
 
-    def test_http_ingest_receipt_and_read_only_latest(self):
+    def test_http_ingest_and_read_only_latest(self):
         spec=importlib.util.spec_from_file_location('monitor_routes_test',Path(__file__).resolve().parents[1]/'m3Ingest.py')
         module=importlib.util.module_from_spec(spec)
         with patch.dict('sys.modules',{'config':self.cfg, 'utility':NS(local_ts=lambda:'now'),
@@ -121,7 +121,8 @@ class IngestTests(unittest.TestCase):
             response=client.post('/ingest_monitor/echo',json=report())
             self.assertEqual(response.status_code,200,response.text)
             self.assertEqual(response.json()['report_id'],'a'*32)
-            self.assertTrue(client.post('/ingest_monitor/echo',json=report()).json()['duplicate'])
+            self.assertEqual(client.post('/ingest_monitor/echo',json=report()).status_code,200)
+            self.assertEqual(list(self.db.scan_iter('nms:monitor:receipt:*')), [])
             latest=client.get('/scan/monitor/latest/echo').json()
             self.assertEqual(latest['observations'][0]['normalized_RSSI_0'],-56)
             self.assertEqual(client.post('/ingest_monitor/echo',json={}).status_code,422)
