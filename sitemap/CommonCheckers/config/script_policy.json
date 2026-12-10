@@ -229,9 +229,11 @@
     "scan",
     "ap",
     "traffic",
-    "system"
+    "system",
+    "sta"
   ],
   "allowed_actions_by_category": {
+    "sta": ["sta.shutdown", "sta.reboot", "sta.ap.associate", "sta.ap.disassociate"],
     "system": [
       "system.shutdown"
     ],
@@ -267,6 +269,20 @@
     ]
   },
   "argument_rules_by_category": {
+    "sta": {
+      "sta.ap.associate": {
+        "allowed_keys": ["interface", "bssid", "profile_uuid"],
+        "required_keys": ["bssid", "profile_uuid"],
+        "numeric_ranges": {}
+      },
+      "sta.ap.disassociate": {
+        "allowed_keys": ["interface"],
+        "required_keys": [],
+        "numeric_ranges": {}
+      },
+      "sta.shutdown": {"allowed_keys": ["time_to_wait"], "required_keys": [], "numeric_ranges": {}, "integer_ranges": {"time_to_wait": {"min_exclusive": 0}}},
+      "sta.reboot": {"allowed_keys": ["time_to_wait"], "required_keys": [], "numeric_ranges": {}, "integer_ranges": {"time_to_wait": {"min_exclusive": 0}}}
+    },
     "system": {
       "system.shutdown": {
         "allowed_keys": [
