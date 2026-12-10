@@ -9,7 +9,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from step3_check import Port, A
-from nms_preparation_positioning import position_once, NmsPositioningPort, PositioningError
+from tools.preparation.nms_preparation_positioning import position_once, NmsPositioningPort, PositioningError
 
 class PollPort(Port):
     def __init__(self, ready_at=0):

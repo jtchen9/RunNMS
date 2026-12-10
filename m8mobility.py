@@ -16,7 +16,7 @@ from fastapi import APIRouter
 import json
 import asyncio
 
-from nms_preparation_gate import (serialized as preparation_serialized,
+from tools.preparation.nms_preparation_gate import (serialized as preparation_serialized,
     guarded_mobility as preparation_guarded, held as preparation_held,
     require_manual_admission as preparation_require_manual, queued_row_current)
 import config

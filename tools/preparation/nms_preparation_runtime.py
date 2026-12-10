@@ -4,10 +4,10 @@ import json
 import logging
 from datetime import datetime, timedelta
 
-from nms_preparation_delivery import Delivery,Web,Conflict
-from nms_preparation_lifecycle import Lifecycle
-from nms_preparation_gate import ACTIVITY,OWNER,active,prefix
-from nms_preparation_policy import mobility_positions, check_policy_unchanged
+from tools.preparation.nms_preparation_delivery import Delivery,Web,Conflict
+from tools.preparation.nms_preparation_lifecycle import Lifecycle
+from tools.preparation.nms_preparation_gate import ACTIVITY,OWNER,active,prefix
+from tools.preparation.nms_preparation_policy import mobility_positions, check_policy_unchanged
 
 _log=logging.getLogger(__name__)
 _loop=None
@@ -150,10 +150,10 @@ def before_finalize(fields):
 
 async def _attempt(uid,d):
     import config
-    from nms_static_readiness import check_targets
-    from nms_preparation_positioning import NmsPositioningPort,position_once
-    from nms_preparation_batch import run_batch,PathBarrier,BatchFailure
-    from nms_preparation_registration import compile_operations
+    from tools.preparation.nms_static_readiness import check_targets
+    from tools.preparation.nms_preparation_positioning import NmsPositioningPort,position_once
+    from tools.preparation.nms_preparation_batch import run_batch,PathBarrier,BatchFailure
+    from tools.preparation.nms_preparation_registration import compile_operations
     import nms_experiment_completion as completion
     from m8mobility_trace import experiment_trace_boundary
     st=store();token=d["runtime"]["token"];robot=None

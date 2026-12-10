@@ -15,44 +15,9 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-try:
-    from redis.exceptions import WatchError
-except ImportError:
-    errors = types.ModuleType("redis.exceptions")
-    errors.WatchError = type("WatchError", (Exception,), {})
-    sys.modules["redis.exceptions"] = errors
-    WatchError = errors.WatchError
-from nms_preparation_delivery import Store, Delivery, Conflict, packed
-
-
-class MemoryRedis:
-    """Small WATCH transaction double; data survive Store/Delivery reconstruction."""
-    def __init__(self):
-        self.data, self.versions, self.sets = {}, {}, {}
-        self.lock = threading.RLock()
-    def get(self, key):
-        with self.lock: return self.data.get(key)
-    def pipeline(self): return Pipeline(self)
-
-
-class Pipeline:
-    def __init__(self, r): self.r, self.watched, self.ops = r, {}, []
-    def __enter__(self): return self
-    def __exit__(self, *args): pass
-    def watch(self, key):
-        with self.r.lock: self.watched[key] = self.r.versions.get(key, 0)
-    def get(self, key): return self.r.get(key)
-    def multi(self): pass
-    def set(self, key, value): self.ops.append(("set", key, value))
-    def sadd(self, key, value): self.ops.append(("sadd", key, value))
-    def execute(self):
-        with self.r.lock:
-            if any(self.r.versions.get(k, 0) != v for k, v in self.watched.items()): raise WatchError()
-            for op, key, value in self.ops:
-                if op == "set":
-                    self.r.data[key] = value
-                    self.r.versions[key] = self.r.versions.get(key, 0) + 1
-                else: self.r.sets.setdefault(key, set()).add(value)
+import fakeredis
+from datetime import datetime, timedelta
+from tools.preparation.nms_preparation_delivery import Store, Delivery, Conflict, packed, RETENTION_SECONDS
 
 
 NOW = "2026-11-20-18:00:00"
@@ -85,7 +50,7 @@ class FakeWeb:
 
 class TransportTests(unittest.TestCase):
     def setUp(self):
-        self.redis = MemoryRedis()
+        self.redis = fakeredis.FakeRedis(decode_responses=True)
         self.store = Store(self.redis, "test:delivery")
         self.web = FakeWeb()
         self.delivery = Delivery(self.store, self.web)
@@ -103,6 +68,39 @@ class TransportTests(unittest.TestCase):
             if result["status"] == "idle": return
             self.assertEqual(result["status"], "acknowledged", result)
         self.fail("not drained")
+
+    def test_registration_ack_discards_files_and_validation_payload_immediately(self):
+        self.fields["public_validation_json"] = "x"*50000
+        uid=self.store.create(self.fields,self.files,prep("awaiting_attempt",0),"large")
+        self.assertGreater(len(self.redis.get(self.store.key(uid))),50000)
+        Delivery(self.store,self.web).flush_once(uid)
+        doc=self.store.load(uid)
+        self.assertEqual(doc["package"]["files"],[])
+        self.assertNotIn("public_validation_json",doc["package"]["fields"])
+        self.assertLess(len(self.redis.get(self.store.key(uid))),3000)
+        self.store.create(self.fields,self.files,prep("awaiting_attempt",0),uid)
+        self.assertEqual(self.store.load(uid)["package"]["files"],[])
+        with self.assertRaises(Conflict):
+            self.store.create(dict(self.fields,command_count=9),self.files,prep("awaiting_attempt",0),uid)
+
+    def test_failed_delivery_never_extends_deadline_or_keeps_full_response(self):
+        import time
+        original=self.store.load(self.uid)["expires_at_ms"]
+        self.web.custom=lambda p,v:(503,{"detail":"x"*100000})
+        future=time.time()+3600
+        with patch("time.time",return_value=future):
+            self.delivery.flush_once(self.uid)
+            self.assertEqual(self.store.load(self.uid)["expires_at_ms"],original)
+            self.assertLess(self.redis.ttl(self.store.key(self.uid)),48*3600-3500)
+        self.assertNotIn("response",self.store.load(self.uid)["last_delivery"])
+        self.assertLess(len(self.redis.get(self.store.key(self.uid))),3000)
+
+    def test_reads_do_not_rewrite_or_refresh_expiry(self):
+        before=self.redis.get(self.store.key(self.uid))
+        ttl=self.redis.pttl(self.store.key(self.uid))
+        for _ in range(5): self.store.load(self.uid);self.store.snapshot(self.uid)
+        self.assertEqual(self.redis.get(self.store.key(self.uid)),before)
+        self.assertLessEqual(self.redis.pttl(self.store.key(self.uid)),ttl)
 
     def test_registration_first_and_optional_poses(self):
         self.advance(events=[event()]); self.flush()
@@ -153,7 +151,7 @@ class TransportTests(unittest.TestCase):
         self.web.custom = None
         self.flush()
         self.assertEqual(self.store.load(self.uid)["pending_events"], [])
-        self.assertEqual(len(self.store.load(self.uid)["events"]), 2)
+        self.assertEqual(self.store.load(self.uid)["events"], {})
 
     def test_partial_ack_only_removes_acknowledged_ids(self):
         self.advance(events=[event(), event("robot_ready", "e2")])
@@ -162,6 +160,7 @@ class TransportTests(unittest.TestCase):
             session_uid="default__v000001", acknowledged_event_ids=["e1"]))
         self.delivery.flush_once(self.uid)
         self.assertEqual(self.store.load(self.uid)["pending_events"], ["e2"])
+        self.assertEqual(set(self.store.load(self.uid)["events"]), {"e2"})
 
     def test_wrong_identity_or_unknown_ack_keeps_events(self):
         self.advance(events=[event()]); self.delivery.flush_once(self.uid); self.delivery.flush_once(self.uid)
@@ -276,6 +275,7 @@ class TransportTests(unittest.TestCase):
         self.web.hook = lambda: self.store.event(self.uid, event("robot_ready", "e2"))
         self.delivery.flush_once(self.uid)
         self.assertEqual(self.store.load(self.uid)["pending_events"], ["e2"])
+        self.assertEqual(set(self.store.load(self.uid)["events"]), {"e2"})
 
     def test_superseded_ack_does_not_restart(self):
         self.advance(); self.delivery.flush_once(self.uid)
@@ -305,7 +305,7 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(Conflict): self.advance(preparation=prep("preparing",1))
 
     def test_no_robot_or_command_module_imported_by_store(self):
-        tree=ast.parse((ROOT / "nms_preparation_delivery.py").read_text())
+        tree=ast.parse((ROOT / "tools" / "preparation" / "nms_preparation_delivery.py").read_text())
         top_imports=[n for n in tree.body if isinstance(n,(ast.Import,ast.ImportFrom))]
         for n in top_imports:
             text=ast.unparse(n)
@@ -318,16 +318,16 @@ class TransportTests(unittest.TestCase):
         names = {"_notify_web_experiment_finalize", "_notify_web_experiment_delete_from_rows"}
         selected = ast.Module(body=[n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in names], type_ignores=[])
         calls=[]
-        env=dict(Dict=dict, Any=object, List=list, utility=types.SimpleNamespace(local_ts=lambda: NOW),
+        env=dict(Dict=dict, Any=object, List=list, utility=types.SimpleNamespace(local_ts=lambda: NOW, parse_local_dt=lambda s:datetime.strptime(s,"%Y-%m-%d-%H:%M:%S")), timedelta=timedelta,
                  config=types.SimpleNamespace(NORTHBOUND_EXPERIMENT_WRAPUP_SEC=120),
                  _nms_lab_id=lambda:"DemoRoom", _redis_text=str,
                  _post_multipart_to_webserver=lambda p,f,fs: calls.append((p, f.copy())) or {"status":"ok"})
         exec(compile(selected,"m4Commands.py","exec"),env)
         runtime = types.SimpleNamespace(before_finalize=lambda fields:True,
                     store=lambda:types.SimpleNamespace(load=lambda uid:None),wake=lambda:None)
-        with patch.dict(sys.modules,{"nms_preparation_runtime":runtime}):
+        with patch.dict(sys.modules,{"tools.preparation.nms_preparation_runtime":runtime}):
             for uid in [None,"uid-test"]:
-                fields=dict(experiment_id="test", **({"registration_uid": uid} if uid else {}))
+                fields=dict(experiment_id="test", end_at=NOW, **({"registration_uid": uid} if uid else {}))
                 env["_notify_web_experiment_finalize"](fields)
                 env["_notify_web_experiment_delete_from_rows"]([("id",fields)])
                 for _,payload in calls[-2:]:
@@ -335,12 +335,10 @@ class TransportTests(unittest.TestCase):
                     if uid is None: self.assertNotIn("registration_uid",payload)
 
 
-class ProbeRedis(MemoryRedis):
-    rows=[]
-    def set(self,k,v):
-        with self.lock:
-            self.data[k]=v
-            self.versions[k]=self.versions.get(k,0)+1
+class ProbeRedis(fakeredis.FakeRedis):
+    def __init__(self):
+        super().__init__(decode_responses=True)
+        self.rows = []
     def xrange(self,*a,**kw): return self.rows
 
 
@@ -362,7 +360,7 @@ class ProbeWeb(FakeWeb):
 
 class ProbeTests(unittest.TestCase):
     def setUp(self):
-        spec=importlib.util.spec_from_file_location("probe", ROOT / "tools" / "preparation_web_probe.py")
+        spec=importlib.util.spec_from_file_location("probe", ROOT / "tools" / "preparation" / "preparation_web_probe.py")
         self.probe=importlib.util.module_from_spec(spec); spec.loader.exec_module(self.probe)
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.probe.ROOT=Path(self.temp.name)

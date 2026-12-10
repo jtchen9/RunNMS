@@ -2,7 +2,7 @@
 import asyncio
 import math
 from itertools import combinations
-from nms_preparation_positioning import PositioningError
+from tools.preparation.nms_preparation_positioning import PositioningError
 
 
 class BatchFailure(RuntimeError):

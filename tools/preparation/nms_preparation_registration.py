@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 def validate(raw, poses_raw, root, site_id):
     from experiment_csv import parse_registration_csv
-    from nms_preparation_policy import apply_policy, mobility_positions
+    from tools.preparation.nms_preparation_policy import apply_policy, mobility_positions
     manifest=apply_policy(parse_registration_csv(raw,poses_raw))
     positions=mobility_positions(manifest)
     if positions:
@@ -41,7 +41,7 @@ def validate(raw, poses_raw, root, site_id):
 def planned_poses_csv(manifest):
     f=io.StringIO(newline="");w=csv.writer(f)
     w.writerow(["scanner","intended_x_m","intended_y_m","intended_heading_deg","position_tolerance_m","heading_tolerance_deg"])
-    from nms_preparation_policy import mobility_positions
+    from tools.preparation.nms_preparation_policy import mobility_positions
     for p in mobility_positions(manifest):w.writerow([p["scanner"],p["x_m"],p["y_m"],p["heading_deg"],.3,10])
     return f.getvalue().encode("utf-8")
 
@@ -75,7 +75,7 @@ def _controller_5ghz_primary(config, utility):
 def compile_operations(manifest,start,identity):
     """Same three queue formats as existing enqueue helpers, compiled without writes."""
     import config,utility,m4Commands
-    from nms_preparation_policy import check_policy_unchanged
+    from tools.preparation.nms_preparation_policy import check_policy_unchanged
     check_policy_unchanged(manifest)
     from datetime import timedelta
     scan_primary = None
@@ -116,8 +116,8 @@ async def register(csv_file,initial_poses_file,session_id,*,
     import asyncio
     import config,utility,m4Commands,m8mobility
     import nms_experiment_completion as completion
-    import nms_preparation_runtime as runtime
-    from nms_preparation_gate import ACTIVITY,active
+    import tools.preparation.nms_preparation_runtime as runtime
+    from tools.preparation.nms_preparation_gate import ACTIVITY,active
     from experiment_csv import CsvFormatError
     filename=(csv_file.filename or "").strip()
     if not filename.lower().endswith(".csv") or not Path(filename).stem:
@@ -134,7 +134,7 @@ async def register(csv_file,initial_poses_file,session_id,*,
     from nms_battery_api import registration_inputs, initialize_registration
     battery_robots=sorted({p["scanner"] for p in manifest["initial_positions"]})
     battery_initial=registration_inputs(initial_battery_percentages,battery_profile,battery_robots)
-    from nms_preparation_policy import mobility_positions
+    from tools.preparation.nms_preparation_policy import mobility_positions
     if mobility_positions(manifest):
         routes,preview=await asyncio.to_thread(m4Commands._registration_route_previews,raw,planned_poses_csv(manifest))
     else:

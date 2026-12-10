@@ -11,9 +11,9 @@ from pathlib import Path
 import sys
 import uuid
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from nms_preparation_delivery import Store, Delivery, Web, TIME_FMT, IDENTITY, packed
+from tools.preparation.nms_preparation_delivery import Store, Delivery, Web, TIME_FMT, IDENTITY, packed, RETENTION_SECONDS
 
 
 def run(mode):
@@ -46,7 +46,7 @@ def run(mode):
             files = [("command_sheet_file", ("ProtocolOnly.csv",
                       b"scanner,t_offset_sec,category,action,args_json,initial_robot,initial_xy\r\n", "text/csv"))]
             store.create(fields, files, dict(phase="awaiting_attempt", attempt=0, updated_at=now), uid)
-            r.set(prefix + ":current", uid)
+            r.set(prefix + ":current", uid, ex=RETENTION_SECONDS)
             doc = store.load(uid)
         if not doc:
             raise RuntimeError("No protocol session exists; run --live first")
@@ -55,9 +55,13 @@ def run(mode):
         def check_lock():
             if not lock.owned(): raise RuntimeError("Lifecycle lock expired; stop and rerun when idle")
 
+        delivered_events = []
+
         def drain():
             for _ in range(12):
                 check_lock()
+                before = store.load(uid)
+                delivered_events.extend(before["events"].values())
                 result = delivery.flush_once(uid)
                 transcript.append(result)
                 if result["status"] == "idle": return
@@ -87,7 +91,7 @@ def run(mode):
             # Replay exactly stored occurrences to verify server idempotency.
             doc = store.load(uid)
             body = {k: doc["snapshot"][k] for k in IDENTITY}
-            body["events"] = list(doc["events"].values())
+            body["events"] = list({e["event_id"]: e for e in delivered_events}.values())
             check_lock()
             code, reply = web.send("/nms/experiment/preparation_events", body)
             transcript.append(dict(probe="duplicate_events", http_status=code, response=reply))

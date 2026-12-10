@@ -11,6 +11,7 @@ import json
 import sys
 import types
 import unittest
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -21,11 +22,11 @@ try:
     import fakeredis
 except ImportError:
     raise SystemExit("Offline test dependency missing. Run: python -m pip install fakeredis")
-from nms_preparation_lifecycle import Lifecycle,Conflict,ceil_minute,FMT
-from nms_preparation_delivery import Delivery
-import nms_preparation_gate as gate
-import nms_preparation_runtime as runtime
-from nms_preparation_registration import compile_operations,planned_poses_csv
+from tools.preparation.nms_preparation_lifecycle import Lifecycle,Conflict,ceil_minute,FMT
+from tools.preparation.nms_preparation_delivery import Delivery
+import tools.preparation.nms_preparation_gate as gate
+import tools.preparation.nms_preparation_runtime as runtime
+from tools.preparation.nms_preparation_registration import compile_operations,planned_poses_csv
 
 NOW="2026-11-20-18:00:00"
 A,B="twin-scout-alpha","twin-scout-bravo"
@@ -62,6 +63,11 @@ class Base(unittest.TestCase):
         self.r.set(gate.prefix()+":worker_lock",gate.OWNER)
         self.d=self.st.claim(self.uid,gate.OWNER,NOW)
         self.calls=[]
+        from nms_battery import BatteryStore
+        import nms_battery_api
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        stub = patch.object(nms_battery_api, "battery_store", return_value=BatteryStore(Path(temp.name)/"battery.json"))
+        stub.start(); self.addCleanup(stub.stop)
     def begin(self):
         self.d=self.st.begin(self.uid,gate.OWNER,NOW);self.token=self.d["runtime"]["token"];return self.d
     def stage(self,phase,**kw):
@@ -134,6 +140,91 @@ class LifecycleCases(Base):
         self.assertEqual(ceil_minute(datetime(2026,11,20,18,0)),datetime(2026,11,20,18,0))
         self.assertEqual(ceil_minute(datetime(2026,11,20,23,59,59)),datetime(2026,11,21))
 
+class RetentionCases(Base):
+    def drain(self):
+        from testSM.testPreparation.step4_check import ProbeWeb
+        delivery = Delivery(self.st, ProbeWeb())
+        for _ in range(30):
+            if self.st.load(self.uid) is None: return
+            if delivery.flush_once(self.uid)["status"] == "idle": return
+        self.fail("Pending delivery did not drain")
+
+    def test_commit_discards_duplicate_commands_and_health_but_keeps_roster(self):
+        self.ready()
+        self.st.owned_edit(self.uid, lambda d: dict(d, runtime=dict(d["runtime"],health={A:"x"*10000})))
+        committed = self.commit()
+        self.assertNotIn("commands", committed["runtime"]["manifest"])
+        self.assertEqual(committed["runtime"]["health"], {})
+        self.assertEqual(len(committed["runtime"]["manifest"]["initial_positions"]), 2)
+        self.assertEqual(self.r.xlen("cmd:"+A),1)
+        self.assertEqual(self.commit(),committed)
+        self.assertIsNotNone(runtime.current_snapshot())
+
+    def test_48_hour_deadline_is_shared_by_record_and_active_pointer(self):
+        deadline = self.st.load(self.uid)["expires_at_ms"]
+        self.ready(); self.commit(); self.drain()
+        self.assertEqual(self.st.load(self.uid)["expires_at_ms"], deadline)
+        for key in (self.st.key(self.uid), self.st.active_key, self.st.prefix+":registrations"):
+            self.assertGreater(self.r.ttl(key), 172790)
+            self.assertLessEqual(self.r.ttl(key), 172800)
+        self.assertLessEqual(abs(self.r.pttl(self.st.key(self.uid))-self.r.pttl(self.st.active_key)),10)
+
+    def test_expiry_removes_preparation_only_not_committed_commands_or_registry(self):
+        import time
+        self.ready(); self.commit()
+        future = time.time() + 49*3600
+        with patch("time.time",return_value=future):
+            self.assertIsNone(self.st.load(self.uid))
+            self.assertIsNone(self.r.get(self.st.active_key))
+            self.assertFalse(self.r.exists(self.st.prefix+":registrations"))
+            self.assertEqual(self.r.xlen("cmd:"+A),1)
+            self.assertEqual(self.r.xlen(self.config.KEY_EXPERIMENT_REGISTRY),1)
+
+    def test_completed_record_deleted_only_after_all_diagnostics_acknowledged(self):
+        self.ready(); self.commit()
+        self.st.finish(self.uid, gate.OWNER)
+        self.assertIsNotNone(self.st.load(self.uid))
+        self.assertIsNone(self.r.get(self.st.active_key))
+        self.drain()
+        self.assertIsNone(self.st.load(self.uid))
+        self.assertFalse(self.r.sismember(self.st.prefix+":registrations",self.uid))
+        self.assertEqual(self.r.xlen("cmd:"+A),1)
+        self.assertEqual(self.r.xlen(self.config.KEY_EXPERIMENT_REGISTRY),1)
+
+    def test_finish_deletes_already_acknowledged_work_immediately(self):
+        self.ready(); self.commit(); self.drain()
+        self.st.finish(self.uid,gate.OWNER)
+        self.assertIsNone(self.st.load(self.uid))
+        with self.assertRaises(Conflict):
+            self.st.event(self.uid,dict(event_type="cancelled",attempt=1,time_local=NOW))
+        self.assertIsNone(self.st.load(self.uid))
+
+    def test_failed_delete_keeps_request_until_acknowledged(self):
+        self.drain(); self.st.request_cancel(self.uid,NOW); self.st.finish(self.uid,gate.OWNER)
+        class Offline:
+            def send(self,*a): return 503,{"status":"error"}
+        Delivery(self.st,Offline()).flush_once(self.uid)
+        self.assertTrue(self.st.load(self.uid)["delete_request"])
+        self.drain()
+        self.assertIsNone(self.st.load(self.uid))
+
+    def test_active_record_cannot_be_removed(self):
+        self.ready(); self.commit(); self.drain()
+        self.st._edit(self.uid,lambda d:dict(d,locally_closed=True,runtime=dict(d["runtime"],phase="closed")))
+        self.assertFalse(self.st.remove_closed(self.uid))
+        self.assertIsNotNone(self.st.load(self.uid))
+
+    def test_restart_after_compaction_can_publish_wrapup_and_finalize(self):
+        self.ready(); committed=self.commit(); self.drain()
+        resumed=Lifecycle(self.r,self.st.prefix).claim(self.uid,gate.OWNER,NOW)
+        self.assertEqual(resumed["snapshot"],committed["snapshot"])
+        self.st.advance(self.uid,resumed["snapshot"]["update_seq"],state="wrapping_up",
+            preparation=resumed["snapshot"]["preparation"],start_at=resumed["snapshot"]["start_at"],end_at=resumed["snapshot"]["end_at"])
+        self.assertFalse(runtime.before_finalize(dict(registration_uid=self.uid)))
+        self.drain()
+        self.assertTrue(runtime.before_finalize(dict(registration_uid=self.uid)))
+
+
 class Gates(Base):
     def test_health_only_matching_uid_and_action(self):
         self.begin();self.stage("health")
@@ -200,11 +291,11 @@ class Worker(Base):
             if tag==failure:return dict(status="failed",reason="s7stopped")
             return dict(status="measured" if kw["measure_only"] else "ready")
         import contextlib
-        modules={"nms_static_readiness":module("nms_static_readiness",check_targets=health),
-                 "nms_preparation_positioning":module("nms_preparation_positioning",NmsPositioningPort=lambda:object(),position_once=position,PositioningError=ValueError),
+        modules={"tools.preparation.nms_static_readiness":module("tools.preparation.nms_static_readiness",check_targets=health),
+                 "tools.preparation.nms_preparation_positioning":module("tools.preparation.nms_preparation_positioning",NmsPositioningPort=lambda:object(),position_once=position,PositioningError=ValueError),
                  "nms_experiment_completion":module("nms_experiment_completion",lifecycle_lock=Lock,start_registration=lambda *a:self.calls.append("timer")),
                  "m8mobility_trace":module("m8mobility_trace",experiment_trace_boundary=contextlib.nullcontext)}
-        import nms_preparation_registration as registration
+        import tools.preparation.nms_preparation_registration as registration
         with patch.dict(sys.modules,modules),patch.object(runtime,"reset",side_effect=lambda d:self.calls.append("reset")),patch.object(runtime,"freeze"),patch.object(runtime,"now",return_value=NOW),patch.object(registration,"compile_operations",side_effect=self.ops):
             asyncio.run(runtime._attempt(self.uid,self.d))
         return self.st.load(self.uid)
@@ -232,6 +323,9 @@ class Worker(Base):
 class Compilation(Base):
     def test_all_queue_types_sorted_and_experiment_metadata_retained(self):
         m=manifest();m["commands"] += [dict(row_number=4,scanner=A,t_offset_sec=120,category="traffic",action="traffic.start",args={}),dict(row_number=5,scanner="ap1",t_offset_sec=30,category="ap",action="ap.channel.set",args={})]
+        self.r.sadd(self.config.KEY_REGISTRY, "AP1")
+        self.r.hset("meta:AP1", mapping=dict(ap_alias="AP1",last_ap_poll=NOW,
+            interfaces_json=json.dumps([dict(band="5g",channel=40,freq_mhz=5200)])))
         helper=module("m4Commands",_resolve_ap_sta_alias=lambda a,b:b,_resolve_operator_args=lambda s,a,b:b)
         with patch.dict(sys.modules,{"m4Commands":helper}):ops=compile_operations(m,datetime(2026,11,20,18,3),self.d["snapshot"])
         self.assertEqual([o[1] for o in ops],["cmd:"+A,"cmd:ap1","test:mobility","test:traffic"])
@@ -319,7 +413,7 @@ class Integration(Base):
         selected("nms_experiment_completion.py",{"restore_pending"},env)
         env["restore_pending"]();self.assertEqual(self.calls,[])
     def test_registration_validates_before_creating_any_pending_identity(self):
-        import nms_preparation_registration as registration
+        import tools.preparation.nms_preparation_registration as registration
         from fastapi import HTTPException
         class Upload:
             filename="bad.csv"
@@ -331,7 +425,7 @@ class Integration(Base):
             with self.assertRaises(HTTPException) as cm:asyncio.run(registration.register(Upload(),None,None))
         self.assertEqual(cm.exception.status_code,422);self.assertEqual(self.r.get(self.st.active_key),old)
     def test_registration_creates_pending_record_without_releasing_commands(self):
-        import nms_preparation_registration as registration
+        import tools.preparation.nms_preparation_registration as registration
         self.r.delete(self.st.active_key,self.config.KEY_EXPERIMENT_REGISTRY)
         class Upload:
             filename="new.csv"
@@ -354,7 +448,7 @@ class Integration(Base):
     def test_csv_registration_endpoint_has_no_t0_and_poses_optional(self):
         tree=ast.parse((ROOT/"m4Commands.py").read_text())
         fn=next(n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name=="cmd_load_csv_file")
-        self.assertEqual([a.arg for a in fn.args.args],["csv_file","initial_poses_file","session_id"])
+        self.assertEqual([a.arg for a in fn.args.args],["csv_file","initial_poses_file","session_id","initial_battery_percentages","battery_profile"])
         self.assertIsNone(fn.args.defaults[1].args[0].value)
     def test_f_g_only_rows_do_not_break_route_preview_row_numbers(self):
         import tempfile
@@ -420,15 +514,16 @@ class WorkerLoop(Base):
 class PublicValidator(unittest.TestCase):
     def raw(self,action="mobility.move",args='{"x_m":5,"y_m":2.8}'):
         f=io.StringIO(newline="");csv.writer(f).writerows([
-            ["scanner","t_offset_sec","category","action","args_json","initial_robot","initial_xy",""],
-            ["","","","","",A,"(5,3)",""],
+            ["scanner","t_offset_sec","category","action","args_json","reentry_robot","reentry_xy","","initial_robot","initial_xy"],
+            ["","","","","","","","",A,"(5,3)"],
             [A,0,"mobility","mobility.report.location","{}","","",""],
             [A,240,"mobility",action,args,"","",""]])
         return f.getvalue().encode()
     def run_validation(self,raw):
-        from nms_preparation_registration import validate
+        from tools.preparation.nms_preparation_registration import validate
         helper=module("preferred_direction_helper",lookup_preferred_direction=lambda **kw:dict(ok=True,preferred_heading_deg=270))
-        with patch.dict(sys.modules,{"preferred_direction_helper":helper}):
+        registry=module("m1Registry",whitelist_meta_get=lambda s:{},_bool_from_meta=lambda meta,key,default:default,require_whitelisted=lambda s:None)
+        with patch.dict(sys.modules,{"preferred_direction_helper":helper,"m1Registry":registry,"config":module("config")}):
             return validate(raw,None,ROOT,"DemoRoom")
     def test_inline_roster_uses_real_safety_checker_and_preserves_row_number(self):
         m,r=self.run_validation(self.raw());self.assertTrue(r["ok"])

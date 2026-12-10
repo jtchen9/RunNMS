@@ -9,7 +9,7 @@ import m3Ingest
 import m4Commands
 import m5Northbound
 import nms_experiment_completion
-import nms_preparation_runtime
+from tools.preparation import nms_preparation_runtime
 import m6AP
 import m7Traffic
 import m7TrafficServer

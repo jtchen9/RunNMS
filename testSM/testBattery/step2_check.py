@@ -25,7 +25,7 @@ try:
 except ImportError:
     raise SystemExit("Test dependencies: python -m pip install fastapi httpx python-multipart")
 import nms_battery_api as api
-import nms_preparation_registration as registration
+import tools.preparation.nms_preparation_registration as registration
 from nms_battery import BatteryStore, TIME_FMT
 
 A, B = "twin-scout-alpha", "twin-scout-bravo"
@@ -107,9 +107,9 @@ class Step2(unittest.TestCase):
                                  m1Registry=types.SimpleNamespace(require_whitelisted=lambda name: None)),
             "m8mobility": module("m8mobility", _get_state=lambda scanner: "s0idle"),
             "nms_experiment_completion": module("nms_experiment_completion", lifecycle_lock=lambda: self.lock),
-            "nms_preparation_runtime": module("nms_preparation_runtime", store=lambda: runtime_store,
+            "tools.preparation.nms_preparation_runtime": module("tools.preparation.nms_preparation_runtime", store=lambda: runtime_store,
                                               wake=lambda: self.calls.append("wake")),
-            "nms_preparation_gate": module("nms_preparation_gate", ACTIVITY=threading.RLock(),
+            "tools.preparation.nms_preparation_gate": module("tools.preparation.nms_preparation_gate", ACTIVITY=threading.RLock(),
                                            active=lambda: self.doc),
             "experiment_csv": module("experiment_csv", CsvFormatError=type("CsvFormatError", (ValueError,), {})),
         }

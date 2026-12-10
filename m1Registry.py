@@ -5,7 +5,7 @@ import base64
 from fastapi import APIRouter, HTTPException, File, UploadFile
 from pydantic import BaseModel, Field
 
-from nms_preparation_gate import serialized as preparation_serialized, active as preparation_active
+from tools.preparation.nms_preparation_gate import serialized as preparation_serialized, active as preparation_active
 import config
 import utility
 import m8mobility

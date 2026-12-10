@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 import math
 import time
 import uuid
-from nms_preparation_gate import serialized as preparation_serialized
+from tools.preparation.nms_preparation_gate import serialized as preparation_serialized
 
 TIME_FMT = "%Y-%m-%d-%H:%M:%S"
 POLL_RESUME_WAIT_SECONDS = 30.0

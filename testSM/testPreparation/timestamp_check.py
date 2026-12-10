@@ -13,7 +13,7 @@ from typing import Any, Dict
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from nms_preparation_positioning import preparation_report_fresh, measured_evidence, PositioningError
+from tools.preparation.nms_preparation_positioning import preparation_report_fresh, measured_evidence, PositioningError
 FMT = "%Y-%m-%d-%H:%M:%S"
 FIXTURE = json.loads(Path(__file__).with_name("alpha_timestamp_fixture.json").read_text())
 # Same instants as the Taipei log, rendered in the test host's timezone.

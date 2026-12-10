@@ -13,7 +13,7 @@ import csv
 import io
 import subprocess
 import threading
-from nms_preparation_gate import serialized, require_manual_admission, held, queued_row_current
+from tools.preparation.nms_preparation_gate import serialized, require_manual_admission, held, queued_row_current
 import os
 import signal
 import asyncio

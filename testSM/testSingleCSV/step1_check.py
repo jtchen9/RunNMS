@@ -19,7 +19,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT/'sitemap/CommonCheckers'))
 from experiment_csv import parse_registration_csv, CsvFormatError, CSV_COLUMNS
-from nms_preparation_positioning import position_once, PositioningError
+from tools.preparation.nms_preparation_positioning import position_once, PositioningError
 from checker.initialization_rules import check_prepared_mobility_sequence
 from checker.script_model import ScriptRow
 A,B='twin-scout-alpha','twin-scout-bravo'
@@ -134,7 +134,7 @@ class Sequence(unittest.TestCase):
 
 class PublicValidation(unittest.TestCase):
     def validate(self,rows):
-        from nms_preparation_registration import validate
+        from tools.preparation.nms_preparation_registration import validate
         helper=types.ModuleType('preferred_direction_helper')
         helper.lookup_preferred_direction=lambda **kw:dict(ok=True,preferred_heading_deg=270)
         with patch.dict(sys.modules,{'preferred_direction_helper':helper}):
@@ -216,12 +216,12 @@ class Endpoint(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:self.preview(encode(basic()),b'poses')
         self.assertEqual(caught.exception.detail['code'],'OBSOLETE_POSES_FILE')
     def test_manifest_enters_preparation_with_ij_target(self):
-        from nms_experiment_preparation import Preparation
+        from tools.preparation.nms_experiment_preparation import Preparation
         m=parse_registration_csv(encode(basic()))
         prep=Preparation(lab_id='DemoRoom',experiment_id='test',session_id='test',manifest=m,now=datetime(2026,11,21,18))
         self.assertEqual(prep.target_for(A),{'x_m':5.,'y_m':3.})
     def test_compiler_ignores_reminder_and_h_and_preserves_order(self):
-        from nms_preparation_registration import compile_operations
+        from tools.preparation.nms_preparation_registration import compile_operations
         rows=basic()+[command(A,600,reminder=A,xy='(999,999)'),command(A,600,'scan.stop')]
         rows[1][7]='invalid display time'
         m=parse_registration_csv(encode(rows))

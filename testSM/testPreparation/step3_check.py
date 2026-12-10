@@ -18,9 +18,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT/'sitemap/CommonCheckers'))
-from nms_preparation_positioning import (position_once, measured_evidence, preparation_report_fresh,
+from tools.preparation.nms_preparation_positioning import (position_once, measured_evidence, preparation_report_fresh,
     NmsPositioningPort, PositioningError, prepare_controller_robot)
-from nms_experiment_preparation import Preparation, PreparationError
+from tools.preparation.nms_experiment_preparation import Preparation, PreparationError
 from checker import static_safety_core  # Load before temporary import substitutions.
 
 A='twin-scout-alpha'

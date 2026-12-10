@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 import config
 import utility
 import nms_experiment_completion
-from nms_preparation_gate import serialized, require_manual_admission, row_allowed
+from tools.preparation.nms_preparation_gate import serialized, require_manual_admission, row_allowed
 import m1Registry
 import m7Traffic
 import m8mobility
@@ -2353,7 +2353,7 @@ def _notify_web_experiment_delete_from_rows(registry_rows: List[Any]) -> Dict[st
             "reason": "nms_delete_experiment",
         }
         if fields.get("registration_uid"):
-            from nms_preparation_runtime import store, wake
+            from tools.preparation.nms_preparation_runtime import store, wake
             doc = store().load(fields["registration_uid"])
             if doc and doc.get("delete_request"):
                 wake()
@@ -2378,7 +2378,7 @@ def _notify_web_experiment_finalize(fields: Dict[str, Any]) -> Dict[str, Any]:
     webserver can move the permanent Experiment-level session from future to
     history.
     """
-    from nms_preparation_runtime import before_finalize
+    from tools.preparation.nms_preparation_runtime import before_finalize
     if not before_finalize(fields):
         return {"status": "pending", "detail": "Preparation lifecycle uploads are still pending"}
     post_fields = {
@@ -2432,7 +2432,7 @@ def _delete_experiment_locked() -> Dict[str, Any]:
             detail=f"Unable to inspect experiment registry: {type(e).__name__}: {e}",
         )
 
-    from nms_preparation_runtime import cancel_active
+    from tools.preparation.nms_preparation_runtime import cancel_active
     preparation_cleanup_pending = cancel_active(registry_rows_for_web)
     try:
         deleted_registry_keys = int(config.r.delete(config.KEY_EXPERIMENT_REGISTRY))
@@ -2562,7 +2562,7 @@ async def cmd_load_csv_file(
     ),
     battery_profile: str = Form("heavy", description="Battery consumption default: heavy (16 hours) or light (21 hours)."),
 ) -> Dict[str, Any]:
-    from nms_preparation_registration import register
+    from tools.preparation.nms_preparation_registration import register
     return await register(csv_file, initial_poses_file, session_id,
                           initial_battery_percentages=initial_battery_percentages,
                           battery_profile=battery_profile)
@@ -2570,7 +2570,7 @@ async def cmd_load_csv_file(
 
 @router.get("/cmd/_preparation", tags=["4 Commands (Polling)"])
 def cmd_preparation_status() -> Dict[str, Any]:
-    from nms_preparation_gate import active
+    from tools.preparation.nms_preparation_gate import active
     d = active()
     if not d:
         return {"status": "idle"}

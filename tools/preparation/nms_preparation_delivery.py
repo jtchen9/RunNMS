@@ -1,17 +1,21 @@
-"""Durable preparation web delivery. No robot commands, timers, or schedule release.
+"""Bounded preparation web delivery. No robot commands, timers, or schedule release.
 
 The lifecycle driver (Step 5) calls create/advance then flush_once on its timer.
 Store identity, revisions and diagnostic occurrences BEFORE any HTTP request.
-Redis durability uses the site's existing persistence policy; no keys expire.
+Acknowledged payloads are removed immediately. Working records expire 48 hours
+after creation; HTTP retries never extend that deadline.
 """
 import base64
 import copy
+import hashlib
 import json
 import ssl
 import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime
+
+RETENTION_SECONDS = 48 * 60 * 60
 
 TIME_FMT = "%Y-%m-%d-%H:%M:%S"
 PHASES = {"awaiting_attempt", "preparing", "retry_wait", "ready"}
@@ -79,6 +83,45 @@ class Store:
         raw = self.redis.get(self.key(uid))
         return json.loads(raw) if raw else None
 
+    def expiry(self, pipe, doc):
+        """One server-clock deadline; retries and restarts must not extend it."""
+        if "expires_at_ms" not in doc:
+            seconds, micros = pipe.time()
+            doc["expires_at_ms"] = seconds * 1000 + micros // 1000 + RETENTION_SECONDS * 1000
+        return doc["expires_at_ms"]
+
+    def write_record(self, pipe, uid, doc):
+        """Queue inside MULTI, after expiry() was called while WATCHing the record."""
+        pipe.set(self.key(uid), packed(doc))
+        pipe.pexpireat(self.key(uid), doc["expires_at_ms"])
+
+    def remove_closed(self, uid):
+        """Remove only this closed, fully acknowledged runtime; never scan old records."""
+        from redis.exceptions import WatchError
+        key, active = self.key(uid), self.prefix + ":active"
+        for _ in range(16):
+            with self.redis.pipeline() as pipe:
+                pipe.watch(key, active)
+                raw, owner = pipe.get(key), pipe.get(active)
+                if isinstance(owner, bytes): owner = owner.decode()
+                if not raw or owner == uid:
+                    return False
+                doc = json.loads(raw)
+                if (not doc.get("locally_closed") or doc.get("runtime", {}).get("phase") != "closed"
+                        or not doc["registered"] or doc["state_queue"] or doc["pending_events"]
+                        or doc["event_batch"] or doc["blocked"]
+                        or (doc.get("delete_request") and not doc.get("delete_acknowledged"))):
+                    return False
+                pipe.multi()
+                pipe.delete(key)
+                pipe.srem(self.prefix + ":registrations", uid)
+                try:
+                    pipe.execute()
+                    return True
+                except WatchError:
+                    continue
+        raise Conflict("Preparation changed during close; retry")
+
     def _edit(self, uid, edit):
         from redis.exceptions import WatchError
         for _ in range(16):
@@ -88,9 +131,11 @@ class Store:
                     raw = pipe.get(self.key(uid))
                     doc = json.loads(raw) if raw else None
                     result = edit(doc)
+                    self.expiry(pipe, result)
                     pipe.multi()
-                    pipe.set(self.key(uid), packed(result))
+                    self.write_record(pipe, uid, result)
                     pipe.sadd(self.prefix + ":registrations", uid)
+                    pipe.expire(self.prefix + ":registrations", RETENTION_SECONDS)
                     pipe.execute()
                     return result
                 except WatchError:
@@ -123,7 +168,8 @@ class Store:
         package = {"fields": fields, "files": encoded}
         def edit(old):
             if old:
-                if old["package"] != package:
+                digest = hashlib.sha256(packed(package).encode("utf-8")).hexdigest()
+                if (old.get("package_sha256") != digest if "package_sha256" in old else old["package"] != package):
                     raise Conflict("Registration retry changed the original package")
                 return old
             return dict(package=package, snapshot=snapshot, registered=False,
@@ -335,20 +381,28 @@ class Delivery:
         result = {"status": "acknowledged" if good else "not_acknowledged", "channel": channel,
                   "http_status": code, "response": response}
         def edit(current):
-            current["last_delivery"] = result
+            if current is None:
+                raise Conflict("Registration expired or was already closed")
+            current["last_delivery"] = {k: result[k] for k in ("status", "channel", "http_status")}
             if not good:
                 if code in {400, 401, 403, 409, 422}:
-                    current["blocked"][channel] = result
+                    current["blocked"][channel] = dict(current["last_delivery"], detail=str(response.get("detail", ""))[:1000] if isinstance(response, dict) else "")
                 return current
             if channel == "registration":
                 current["registered"] = True
                 current["session_uid"] = remote["session_uid"]
+                current.setdefault("package_sha256", hashlib.sha256(packed(current["package"]).encode("utf-8")).hexdigest())
+                current["package"]["files"] = []
+                fields = current["package"]["fields"]
+                current["package"]["fields"] = {k: fields[k] for k in (*IDENTITY, "registered_at", "command_count")}
             elif channel == "delete":
                 current["delete_acknowledged"] = True
             elif channel == "state":
                 seq = payload["update_seq"]
                 current["state_queue"] = [s for s in current["state_queue"] if s["update_seq"] != seq]
             else:
+                for eid in ack:
+                    current["events"].pop(eid, None)
                 current["pending_events"] = [eid for eid in current["pending_events"] if eid not in ack]
                 current["event_batch"] = [eid for eid in (current["event_batch"] or []) if eid not in ack] or None
             if inactive:
@@ -356,4 +410,5 @@ class Delivery:
                 current["state_queue"] = []
             return current
         self.store._edit(uid, edit)
+        self.store.remove_closed(uid)
         return result

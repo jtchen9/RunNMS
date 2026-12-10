@@ -3,6 +3,7 @@ Run: python testSM/testPreparation/no_mobility_check.py
 Test dependency: fakeredis. FastAPI is already an NMS dependency.
 """
 import ast
+import importlib
 import asyncio
 import contextlib
 import csv
@@ -21,12 +22,12 @@ sys.path[:0]=[str(ROOT),str(ROOT/'sitemap/CommonCheckers')]
 import fakeredis
 from fastapi import HTTPException
 from checker.registration_csv import parse_registration_csv,CSV_COLUMNS,CsvFormatError
-from nms_preparation_policy import apply_policy,check_policy_unchanged,mobility_positions
-from nms_preparation_registration import validate,compile_operations
-from nms_preparation_lifecycle import Lifecycle
-from nms_preparation_delivery import Conflict
-import nms_preparation_gate as gate
-import nms_preparation_runtime as runtime
+from tools.preparation.nms_preparation_policy import apply_policy,check_policy_unchanged,mobility_positions
+from tools.preparation.nms_preparation_registration import validate,compile_operations
+from tools.preparation.nms_preparation_lifecycle import Lifecycle
+from tools.preparation.nms_preparation_delivery import Conflict
+import tools.preparation.nms_preparation_gate as gate
+import tools.preparation.nms_preparation_runtime as runtime
 
 A,E='twin-scout-alpha','twin-scout-echo'
 NOW='2026-11-29-08:00:02'
@@ -72,9 +73,9 @@ class Checks(unittest.TestCase):
   self.mods.start();self.addCleanup(self.mods.stop)
   for s in (A,E):self.r.hset('meta:'+s,mapping=dict(last_seen=NOW,last_poll=NOW,registration_status='ready',device_type='robot'))
   # Force the module to bind the current test's config instead of a prior fake.
-  sys.modules.pop('nms_static_readiness',None)
+  sys.modules.pop('tools.preparation.nms_static_readiness',None)
  def health(self,names,**kw):
-  import nms_static_readiness
+  nms_static_readiness = importlib.import_module('tools.preparation.nms_static_readiness')
   return asyncio.run(nms_static_readiness.check_targets(names,**kw))
  def test_blank_j_preserves_robot_roster(self):
   m=apply_policy(parse_registration_csv(raw()))
@@ -120,7 +121,7 @@ class Checks(unittest.TestCase):
   with self.assertRaises(HTTPException):self.health([E])
  def test_reports_without_polls_still_fail(self):
   self.r.hdel('meta:'+E,'last_poll')
-  import nms_static_readiness as health
+  import tools.preparation.nms_static_readiness as health
   with patch.object(health,'time',types.SimpleNamespace(monotonic=iter([0,0,31]).__next__)):
    with self.assertRaisesRegex(HTTPException,'not polling'):self.health([E])
  def test_health_respects_cancel(self):
@@ -146,8 +147,8 @@ class Checks(unittest.TestCase):
   async def position(**kw):
    calls.append((kw['scanner'],kw['measure_only']))
    return dict(status='measured' if kw['measure_only'] else 'ready')
-  modules={'nms_static_readiness':mod('nms_static_readiness',check_targets=health),
-   'nms_preparation_positioning':mod('nms_preparation_positioning',NmsPositioningPort=lambda:object(),position_once=position,PositioningError=ValueError),
+  modules={'tools.preparation.nms_static_readiness':mod('tools.preparation.nms_static_readiness',check_targets=health),
+   'tools.preparation.nms_preparation_positioning':mod('tools.preparation.nms_preparation_positioning',NmsPositioningPort=lambda:object(),position_once=position,PositioningError=ValueError),
    'nms_experiment_completion':mod('nms_experiment_completion',lifecycle_lock=Lock,start_registration=lambda *a:calls.append('completion_timer')),
    'm8mobility_trace':mod('m8mobility_trace',experiment_trace_boundary=contextlib.nullcontext),
    'm4Commands':mod('m4Commands',_resolve_operator_args=lambda s,a,v:v,_resolve_ap_sta_alias=lambda a,v:v)}
@@ -186,7 +187,7 @@ class Checks(unittest.TestCase):
                              'm8mobility_state_store':store}),patch.object(runtime,'quiescent',return_value=True):runtime.reset(d)
   self.assertEqual(self.r.hget('state:'+E,'stop_experiment'),'false')
  def test_actual_registration_with_blank_j_skips_route_preview(self):
-  import nms_preparation_registration as reg
+  import tools.preparation.nms_preparation_registration as reg
   class Upload:
    filename='NoMobility.csv'
    async def read(self):return raw()

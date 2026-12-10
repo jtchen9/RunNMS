@@ -101,7 +101,7 @@ def update_battery(body: Annotated[List[BatteryReading], Body(
     import config
     import utility
     from nms_experiment_completion import lifecycle_lock
-    from nms_preparation_gate import ACTIVITY, active
+    from tools.preparation.nms_preparation_gate import ACTIVITY, active
 
     lock = lifecycle_lock()
     if not lock.acquire(blocking=False):

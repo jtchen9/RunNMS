@@ -781,7 +781,7 @@ def _build_experiment_snapshot(mobility_stops=None) -> Dict[str, Any]:
     - scheduled:   nearest future experiment
     - idle:        no current/guard/future experiment
     """
-    from nms_preparation_runtime import current_snapshot
+    from tools.preparation.nms_preparation_runtime import current_snapshot
     preparation = current_snapshot(mobility_stops)
     if preparation is not None:
         return preparation

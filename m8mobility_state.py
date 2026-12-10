@@ -9,7 +9,7 @@ Division rule:
 import json
 from typing import Dict, Any, Optional
 import math
-from nms_preparation_gate import guarded_mobility as preparation_guarded
+from tools.preparation.nms_preparation_gate import guarded_mobility as preparation_guarded
 import threading
 import uuid
 import re
@@ -1352,7 +1352,7 @@ def _s1_report_matches_expected_command(scanner: str) -> tuple[bool, str]:
     if preparation_scope:
         # Preparation must not accept a robot's repeatedly polled old report.
         # This extra freshness gate is inactive in ordinary experiments.
-        from nms_preparation_positioning import preparation_report_fresh
+        from tools.preparation.nms_preparation_positioning import preparation_report_fresh
         evidence = utility._hget_json(key_pose(scanner), "preparation_evidence_json")
         baseline = utility._hget_json(key_state(scanner), "preparation_baseline_report_json")
         return preparation_report_fresh(

@@ -16,7 +16,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from experiment_csv import parse_registration_csv
-from nms_experiment_preparation import Preparation, PreparationError, ceil_minute, TIME_FMT
+from tools.preparation.nms_experiment_preparation import Preparation, PreparationError, ceil_minute, TIME_FMT
 
 A, B = 'twin-scout-alpha', 'twin-scout-bravo'
 START = datetime(2026, 11, 20, 18, 0, 0)
@@ -219,7 +219,7 @@ class Readiness(unittest.TestCase):
         util = types.ModuleType('utility')
         util.local_ts = lambda:(START+timedelta(seconds=self.clock.seconds)).strftime(TIME_FMT)
         util.parse_local_dt = lambda s:datetime.strptime(s,TIME_FMT)
-        spec = importlib.util.spec_from_file_location('readiness_under_test', ROOT/'nms_static_readiness.py')
+        spec = importlib.util.spec_from_file_location('readiness_under_test', ROOT/"tools" / "preparation" / "nms_static_readiness.py")
         self.mod = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {'config':conf,'utility':util}): spec.loader.exec_module(self.mod)
         self.mod.time = types.SimpleNamespace(monotonic=lambda:self.clock.seconds, time=lambda:1000+self.clock.seconds)

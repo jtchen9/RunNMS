@@ -7,8 +7,8 @@ import copy
 import json
 import uuid
 from datetime import datetime, timedelta
-from nms_preparation_delivery import Store, Conflict, packed, validate_snapshot
-from nms_preparation_progress import describe, entry
+from tools.preparation.nms_preparation_delivery import Store, Conflict, packed, validate_snapshot
+from tools.preparation.nms_preparation_progress import describe, entry
 
 FMT = "%Y-%m-%d-%H:%M:%S"
 
@@ -34,7 +34,9 @@ class Lifecycle(Store):
                 token=uuid.uuid4().hex, attempt=0, ready=[], active_robot=None,
                 freeze_at=now, retry_at=None, released=False, cancel_requested=False,
                 registry_key=registry_key, registry_fields=registry_fields, health={})
-            p.multi(); p.set(key, packed(doc)); p.set(self.active_key, uid)
+            deadline = self.expiry(p, doc)
+            p.multi(); self.write_record(p, uid, doc); p.set(self.active_key, uid)
+            p.pexpireat(self.active_key, deadline)
             p.xadd(registry_key, registry_fields)
             try: p.execute()
             except WatchError as e: raise Conflict("Registration changed during activation") from e
@@ -52,7 +54,9 @@ class Lifecycle(Store):
                 if owner is not None and rt["owner"] != owner: raise Conflict("Worker ownership changed")
                 if token is not None and rt["token"] != token: raise Conflict("Attempt ownership changed")
                 result = edit(doc)
-                p.multi(); p.set(self.key(uid), packed(result))
+                deadline = self.expiry(p, result)
+                p.multi(); self.write_record(p, uid, result)
+                p.pexpireat(self.active_key, deadline)
                 try: p.execute(); return result
                 except WatchError: continue
         raise Conflict("Concurrent lifecycle writes; retry")
@@ -168,8 +172,12 @@ class Lifecycle(Store):
                 d=json.loads(p.get(self.key(uid)))
                 if d["runtime"]["owner"]!=owner:raise Conflict("Stale worker")
                 d["locally_closed"]=True;d["runtime"]["phase"]="closed";d["state_queue"]=[]
-                p.multi();p.set(self.key(uid),packed(d));p.delete(self.active_key)
-                try:p.execute();return
+                self.expiry(p, d)
+                p.multi();self.write_record(p, uid, d);p.delete(self.active_key)
+                try:
+                    p.execute()
+                    self.remove_closed(uid)
+                    return
                 except WatchError:continue
         raise Conflict("Could not close active registration")
 
@@ -223,12 +231,15 @@ class Lifecycle(Store):
                 rt.update(released=True,phase="scheduled",active_robot=None)
                 fields=dict(rt["registry_fields"],state="registered",start_at=snap["start_at"],end_at=snap["end_at"])
                 rt["registry_fields"]=fields
+                rt["manifest"].pop("commands", None)
+                rt["health"] = {}
+                deadline = self.expiry(p, d)
                 p.multi()
                 for op,key,*args in operations:
                     if op=="xadd":p.xadd(key,args[0])
                     elif op=="hset":p.hset(key,mapping=args[0])
                     else:p.sadd(key,*args)
-                p.xadd(registry,fields);p.xdel(registry,rows[0][0]);p.set(self.key(uid),packed(d))
+                p.xadd(registry,fields);p.xdel(registry,rows[0][0]);self.write_record(p, uid, d);p.pexpireat(self.active_key, deadline)
                 try:p.execute();return d
                 except WatchError:continue
         raise Conflict("Concurrent commit; retry without releasing any commands")

@@ -16,12 +16,12 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from step5_check import Base,module,NOW,A,B
-import nms_preparation_gate as gate
-import nms_preparation_runtime as runtime
-import nms_preparation_registration as registration
-import nms_preparation_positioning as positioning
-from nms_preparation_batch import PathBarrier,run_batch,segment_distance,BatchFailure
-from nms_preparation_lifecycle import Conflict
+import tools.preparation.nms_preparation_gate as gate
+import tools.preparation.nms_preparation_runtime as runtime
+import tools.preparation.nms_preparation_registration as registration
+import tools.preparation.nms_preparation_positioning as positioning
+from tools.preparation.nms_preparation_batch import PathBarrier,run_batch,segment_distance,BatchFailure
+from tools.preparation.nms_preparation_lifecycle import Conflict
 
 
 class Port:
@@ -76,7 +76,7 @@ class SweetPath(Base):
         async def health(*a,**kw):return {r:'PASS' for r in names}
         async def exercise():
             port=Port(targets)
-            modules={'nms_static_readiness':module('nms_static_readiness',check_targets=health),
+            modules={'tools.preparation.nms_static_readiness':module('tools.preparation.nms_static_readiness',check_targets=health),
                      'nms_experiment_completion':module('nms_experiment_completion',lifecycle_lock=Lock,start_registration=lambda *a:None),
                      'm8mobility_trace':module('m8mobility_trace',experiment_trace_boundary=contextlib.nullcontext)}
             with patch.dict(sys.modules,modules),patch.object(runtime,'store',return_value=self.st),patch.object(runtime,'reset'),patch.object(runtime,'freeze'),patch.object(runtime,'now',return_value=NOW),patch.object(positioning,'NmsPositioningPort',return_value=port),patch.object(registration,'compile_operations',side_effect=self.ops):

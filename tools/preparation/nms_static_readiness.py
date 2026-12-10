@@ -24,7 +24,7 @@ async def check_targets(names, t0=None, *, preparation_uid=None, owns_attempt=No
     deadline = time.monotonic() + budget
     if not r.ping():
         raise HTTPException(503, "Startup failed: Redis unavailable")
-    from nms_preparation_policy import pose_required
+    from tools.preparation.nms_preparation_policy import pose_required
     robots, statuses, pending = [], {}, {}
     async def require_poll(name):
         # Recent reporting alone does not establish that command polling works.
