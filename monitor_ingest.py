@@ -20,7 +20,8 @@ def validate(report):
     if not re.fullmatch(r'[a-f0-9]{32}', str(report.get('report_id', ''))):
         raise ValueError('Invalid report_id')
     if report.get('status') not in ('completed', 'partial', 'failed', 'interrupted',
-                                   'restore_failed', 'analysis_failed', 'no_usable_frames', 'skipped_busy'):
+                                   'restore_failed', 'analysis_failed', 'no_usable_frames', 'skipped_busy',
+                                   'recovery_complete'):
         raise ValueError('Invalid survey status')
     for key in ('started_epoch', 'completed_epoch'):
         value = report.get(key)
