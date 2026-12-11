@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import monitor_ingest as ingest
+import m3Ingest as ingest
 from tools.radiomap_export_core import merge_monitor_records
 
 
@@ -116,6 +116,7 @@ class IngestTests(unittest.TestCase):
         with patch.dict('sys.modules',{'config':self.cfg, 'utility':NS(local_ts=lambda:'now'),
                                       'm1Registry':NS(require_whitelisted=lambda name: None)}):
             spec.loader.exec_module(module)
+        module.BeaconCatalog = ingest.BeaconCatalog
         app=FastAPI();app.include_router(module.router)
         with TestClient(app) as client:
             response=client.post('/ingest_monitor/echo',json=report())

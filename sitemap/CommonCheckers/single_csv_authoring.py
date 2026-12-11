@@ -33,10 +33,10 @@ def expected_reminders(manifest,macro_policy):
         if c['category'].lower() not in {'ap','ap_meta'}:by_robot.setdefault(c['scanner'],[]).append(c)
     for robot,commands in by_robot.items():
         for i,command in enumerate(commands[:-1]):
-            if command['action']!='system.shutdown':continue
+            if command['action']!='sta.shutdown':continue
             first=commands[i+1];xy=None
             for later in commands[i+1:]:
-                if later['action']=='system.shutdown':break
+                if later['action']=='sta.shutdown':break
                 if later['action'] not in MOVING:continue
                 if later['action']!='mobility.move':
                     raise CsvFormatError('REENTRY_REQUIRES_STAGING_MOVE','First moving command after shutdown must be mobility.move before a macro.',later['row_number'])

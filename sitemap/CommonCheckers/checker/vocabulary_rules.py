@@ -101,12 +101,12 @@ def check_device_targets(
     issues: List[Dict[str, Any]] = []
 
     for row in rows:
-        if row.category == "system" and (row.scanner not in initial_pose_scanners or row.scanner in ap_scanners):
+        if row.category == "sta" and (row.scanner not in initial_pose_scanners or row.scanner in ap_scanners):
             issues.append({
-                "level": "error", "code": "SYSTEM_COMMAND_BAD_TARGET",
+                "level": "error", "code": "STA_COMMAND_BAD_TARGET",
                 "row_number": row.row_number, "scanner": row.scanner,
                 "category": row.category, "action": row.action,
-                "message": "Shutdown must target a participating robot.",
+                "message": "STA commands must target a participating robot.",
                 "suggestion": "Choose a robot listed in InitialPoses.",
             })
         if row.category == "ap":

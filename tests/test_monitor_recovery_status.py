@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import monitor_ingest as ingest
+import m3Ingest as ingest
 
 
 def report():
@@ -31,7 +31,7 @@ class RecoveryStatusTests(unittest.TestCase):
         self.assertEqual(receipt['report_id'], source['report_id'])
         self.assertEqual(source, original)
         args = db.eval.call_args.args
-        latest = json.loads(args[7]); payload = json.loads(args[8])
+        latest = json.loads(args[5]); payload = json.loads(args[7])
         self.assertEqual(latest['entries'], 0)
         self.assertEqual(payload['item']['entries'], [])
         self.assertEqual(payload['item']['monitor_report']['status'], 'recovery_complete')

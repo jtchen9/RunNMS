@@ -10,6 +10,7 @@ from .device_identity import payload_macs
 
 
 _MAC_ADDRESS_RE = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
+_UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 _TRAFFIC_SESSION_ID_RE = re.compile(r"^S[A-Za-z0-9_-]{1,9}$")
 
 
@@ -85,14 +86,14 @@ def check_command_arguments(
             continue
 
         args = row.args or {}
-        if row.action in ("ap.backhaul.steer", "system.shutdown"):
+        if row.action == "ap.backhaul.steer":
             try:
                 normalize_operator_args(row.scanner, row.action, row.args, policy)
             except ValueError as exc:
                 issues.append(_row_issue(
                     row, code="COMMAND_OPERATOR_ARGS_INVALID",
                     message=str(exc),
-                    suggestion="Use target_ap + band or a backhaul_mac for steering; use an optional positive integer time_to_wait for shutdown.",
+                    suggestion="Use target_ap + band or a backhaul_mac for steering.",
                 ))
                 continue
         allowed_keys = set(rule.get("allowed_keys", []) or [])
@@ -317,6 +318,24 @@ def check_command_arguments(
                         suggestion="Correct this alias in script_policy.json device_identity.robots.",
                         field=field_name,
                     ))
+            elif format_name == "unicast_bssid" and (
+                not _MAC_ADDRESS_RE.fullmatch(value)
+                or value == "00:00:00:00:00:00"
+                or int(value[:2], 16) & 1
+            ):
+                issues.append(_row_issue(
+                    row, code="COMMAND_ARG_BAD_FORMAT",
+                    message="bssid must be a nonzero unicast MAC address.",
+                    suggestion="Enter the exact fronthaul BSSID, using six colon-separated octets.",
+                    field=field_name, actual_value=value,
+                ))
+            elif format_name == "uuid" and not _UUID_RE.fullmatch(value):
+                issues.append(_row_issue(
+                    row, code="COMMAND_ARG_BAD_FORMAT",
+                    message="profile_uuid must use the hexadecimal 8-4-4-4-12 format.",
+                    suggestion="Use the NetworkManager profile UUID without braces or whitespace.",
+                    field=field_name, actual_value=value,
+                ))
             elif format_name == "mac_address" and not _MAC_ADDRESS_RE.fullmatch(value.strip()):
                 issues.append(
                     _row_issue(
