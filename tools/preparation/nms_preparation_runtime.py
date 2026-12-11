@@ -165,8 +165,15 @@ async def _attempt(uid,d):
             with experiment_trace_boundary():reset(d)
         else:reset(d)
         d=st.stage(uid,OWNER,token,"health",now());wake()
-        names=sorted({c["scanner"] for c in d["runtime"]["manifest"]["commands"]} | {p["scanner"] for p in d["runtime"]["manifest"]["initial_positions"]})
-        health=await check_targets(names,preparation_uid=uid,owns_attempt=lambda:owns(uid,token))
+        manifest = d["runtime"]["manifest"]
+        names = {command["scanner"] for command in manifest["commands"]}
+        names.update(position["scanner"] for position in manifest["initial_positions"])
+        profiles = {}
+        for command in manifest["commands"]:
+            if command["action"] == "sta.ap.associate":
+                profiles.setdefault(command["scanner"], set()).add(command["args"]["profile_uuid"])
+        health = await check_targets(names, preparation_uid=uid,
+            owns_attempt=lambda: owns(uid, token), ax210_profiles=profiles)
         d=st.stage(uid,OWNER,token,"preparing",now(),health=health);wake()
         positions=mobility_positions(d["runtime"]["manifest"])
         skipped=[p["scanner"] for p in d["runtime"]["manifest"]["initial_positions"] if not p.get("pose_required", True)]

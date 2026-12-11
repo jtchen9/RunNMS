@@ -55,7 +55,8 @@ def row_allowed(scanner, fields):
         return True
     rt, uid = doc["runtime"], doc["snapshot"]["registration_uid"]
     if rt["phase"] == "health":
-        return (fields.get("preparation_uid") == uid and fields.get("action") == "health.check.static")
+        return (fields.get("preparation_uid") == uid and fields.get("action") in {
+            "health.check.static", "health.check.ax210_profiles"})
     return fields.get("mobility_s1_managed") == "1" and execution_allowed(scanner)
 
 
