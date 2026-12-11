@@ -11,7 +11,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from nms_device_identity import StartupIdentity
+import hashlib
+from sitemap.CommonCheckers.checker.device_identity import identity_table
+
+tree = ast.parse((ROOT / 'm5Northbound.py').read_text())
+node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'StartupIdentity')
+exec(compile(ast.Module([node], []), 'm5Northbound.py', 'exec'))
 POLICY = ROOT/'sitemap/CommonCheckers/config/script_policy.json'
 
 class StartupTests(unittest.TestCase):

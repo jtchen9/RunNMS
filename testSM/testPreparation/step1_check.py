@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from experiment_csv import CsvFormatError, parse_registration_csv
+from sitemap.CommonCheckers.checker.registration_csv import CsvFormatError, parse_registration_csv
 
 HEADER = ['scanner','t_offset_sec','category','action','args_json','initial_robot','initial_xy','']
 A='twin-scout-alpha'

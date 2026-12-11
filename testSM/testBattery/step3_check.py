@@ -10,8 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from nms_battery import BatteryStore
-from nms_battery_report import attach_battery_estimates
+from tools.battery.nms_battery import BatteryStore
+from tools.battery.nms_battery_report import attach_battery_estimates
 
 A, B = 'twin-scout-alpha', 'twin-scout-bravo'
 T0, T1 = '2026-12-08-08:00:00', '2026-12-08-09:00:00'
@@ -73,7 +73,7 @@ class Step3(unittest.TestCase):
     def test_corrupt_storage_does_not_block_status(self):
         self.store.path.write_text('{bad', encoding='utf-8')
         before = copy.deepcopy(self.snapshot)
-        with self.assertLogs('nms_battery_report', level='WARNING'):
+        with self.assertLogs('tools.battery.nms_battery_report', level='WARNING'):
             attach_battery_estimates(self.snapshot, self.store)
         self.assertEqual(self.snapshot, before)
         self.assertEqual(self.store.path.read_text(encoding='utf-8'), '{bad')
@@ -109,7 +109,7 @@ class Step3(unittest.TestCase):
                    _build_experiment_snapshot=lambda stops: self.snapshot['experiment'],
                    _reported_experiment_stop_state=lambda: {'stop': False})
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'm5Northbound.py', 'exec'), env)
-        with patch('nms_battery_report.BatteryStore', return_value=self.store):
+        with patch('tools.battery.nms_battery_report.BatteryStore', return_value=self.store):
             result = env['_build_status_snapshot']()
         self.assertEqual(result['robots'][0]['battery']['estimated_percent'], 73.75)
         self.assertEqual(result['schema_version'], 2)

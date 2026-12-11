@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Optional
 import unittest
 from unittest.mock import Mock, patch
 
-from nms_control_heartbeat import record_heartbeat
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = {
@@ -46,12 +45,12 @@ class TelemetryTests(unittest.TestCase):
                         _northbound_lab_id=lambda: 'Office',
                         _build_experiment_snapshot=lambda stops: {},
                         _reported_experiment_stop_state=lambda: None)
-        load('m4Commands.py', {'cmd_poll'}, self.env)
+        load('m4Commands.py', {'cmd_poll', 'record_heartbeat'}, self.env)
         load('m5Northbound.py', {'_build_status_snapshot', '_json_dict_or_empty'}, self.env)
 
     def report(self, path, status):
         if path == 'heartbeat':
-            record_heartbeat('echo', status, '192.168.11.175', self.cfg, self.util, self.registry)
+            self.env['record_heartbeat']('echo', status, '192.168.11.175', self.cfg, self.util, self.registry)
         else:
             req = NS(limit=20, av_streaming=None, av_detail=None, boot_id=None,
                      status_report=status, mobility_report=None, traffic_records=[])

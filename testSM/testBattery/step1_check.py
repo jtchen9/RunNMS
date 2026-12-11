@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nms_battery import BatteryStore
+from tools.battery.nms_battery import BatteryStore
 
 T0 = "2026-12-08-08:00:00"
 T1 = "2026-12-08-09:00:00"
@@ -152,7 +152,7 @@ class BatteryStep1(unittest.TestCase):
     def test_failed_replace_keeps_previous_file(self):
         self.start({"alpha": 80})
         before = self.path.read_bytes()
-        with patch("nms_battery.os.replace", side_effect=OSError("disk unavailable")):
+        with patch("tools.battery.nms_battery.os.replace", side_effect=OSError("disk unavailable")):
             with self.assertRaises(OSError):
                 self.store.update("run1", "alpha", 70, now=T1)
         self.assertEqual(self.path.read_bytes(), before)

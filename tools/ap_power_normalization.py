@@ -11,7 +11,7 @@ import re
 
 from tools.ap_txpower import digest, load_snapshot, require
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 DBM_STATS = ('mean_power_dbm', 'median_dbm', 'min_dbm', 'max_dbm')
 RATES = {'CCK': {1, 2, 5.5, 11}, 'OFDM': {6, 9, 12, 18, 24, 36, 48, 54}}
 

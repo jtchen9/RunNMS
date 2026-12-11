@@ -1,4 +1,7 @@
 from typing import Dict, Any, List, Optional, Tuple
+from copy import deepcopy
+from pathlib import Path
+import hashlib
 import json
 import os
 import re
@@ -11,12 +14,43 @@ from datetime import timedelta
 
 import config
 import utility
-from nms_device_identity import startup_identity
+from sitemap.CommonCheckers.checker.device_identity import identity_table
 from m8mobility_state_store import key_pose, key_state, KEY_STOP
 import urllib3
 if not getattr(config, "WEB_VERIFY_TLS", True):
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     
+class StartupIdentity:
+    def __init__(self, policy_path):
+        policy = json.loads(Path(policy_path).read_text(encoding="utf-8-sig"))
+        self._table = deepcopy(identity_table(policy))
+        canonical = json.dumps(self._table, sort_keys=True, separators=(",", ":"))
+        self.revision = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        self.acknowledged = False
+
+    def attach(self, snapshot):
+        """Return a fresh payload; never mutate caller data or the frozen table."""
+        payload = dict(snapshot)
+        payload.pop("device_identity", None)
+        payload.pop("device_identity_revision", None)
+        if not self.acknowledged:
+            payload["device_identity"] = deepcopy(self._table)
+            payload["device_identity_revision"] = self.revision
+        return payload
+
+    def acknowledge(self, response):
+        """Called only after HTTP success; generic status acceptance is insufficient."""
+        if (isinstance(response, dict) and response.get("status") == "ok"
+                and response.get("device_identity_ack") == self.revision):
+            self.acknowledged = True
+
+
+# Read exactly once per NMS process. Configuration changes require NMS restart.
+startup_identity = StartupIdentity(
+    Path(__file__).resolve().parent / "sitemap/CommonCheckers/config/script_policy.json"
+)
+
+
 router = APIRouter()
 
 # ==================
@@ -1015,7 +1049,7 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
         "traffic_events": traffic_events,
     }
 
-    from nms_battery_report import attach_battery_estimates
+    from tools.battery.nms_battery_report import attach_battery_estimates
     attach_battery_estimates(snapshot)
     return snapshot
 

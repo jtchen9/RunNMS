@@ -154,7 +154,7 @@ async def _attempt(uid,d):
     from tools.preparation.nms_preparation_positioning import NmsPositioningPort,position_once
     from tools.preparation.nms_preparation_batch import run_batch,PathBarrier,BatchFailure
     from tools.preparation.nms_preparation_registration import compile_operations
-    import nms_experiment_completion as completion
+    from tools.experiment_completion.nms_experiment_completion import lifecycle_lock, start_registration
     from m8mobility_trace import experiment_trace_boundary
     st=store();token=d["runtime"]["token"];robot=None
     try:
@@ -209,7 +209,7 @@ async def _attempt(uid,d):
                 robot=exc.scanner
                 raise
         d=st.stage(uid,OWNER,token,"ready",now());wake()
-        lock=completion.lifecycle_lock()
+        lock=lifecycle_lock()
         if not lock.acquire(blocking=False):raise RuntimeError("Lifecycle busy at schedule commit")
         try:
             with ACTIVITY:
@@ -217,7 +217,7 @@ async def _attempt(uid,d):
                 d=st.commit(uid,OWNER,token,datetime.now,compile_operations)
                 rows=config.r.xrange(config.KEY_EXPERIMENT_REGISTRY)
                 for xid,fields in rows:
-                    if fields.get("registration_uid")==uid:completion.start_registration(xid,fields)
+                    if fields.get("registration_uid")==uid:start_registration(xid,fields)
         finally:
             if lock.owned():lock.release()
         wake()
@@ -272,10 +272,10 @@ async def _manage_one(uid):
                 if _terminal_registry(uid):st.finish(uid,OWNER);wake();return
                 # Commit may have succeeded immediately before a process/error
                 # interrupted timer creation. Reinstall idempotently from Redis.
-                import nms_experiment_completion as completion
+                from tools.experiment_completion.nms_experiment_completion import start_registration
                 for xid, fields in config.r.xrange(config.KEY_EXPERIMENT_REGISTRY):
                     if fields.get("registration_uid")==uid:
-                        completion.start_registration(xid,fields)
+                        start_registration(xid,fields)
                 phase="wrapping_up" if now()>d["snapshot"]["end_at"] else "running" if now()>=d["snapshot"]["start_at"] else "scheduled"
                 if phase!=d["snapshot"]["state"]:
                     st.advance(uid,d["snapshot"]["update_seq"],state=phase,preparation=d["snapshot"]["preparation"],

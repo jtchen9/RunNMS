@@ -77,7 +77,7 @@ class SweetPath(Base):
         async def exercise():
             port=Port(targets)
             modules={'tools.preparation.nms_static_readiness':module('tools.preparation.nms_static_readiness',check_targets=health),
-                     'nms_experiment_completion':module('nms_experiment_completion',lifecycle_lock=Lock,start_registration=lambda *a:None),
+                     'tools.experiment_completion.nms_experiment_completion':module('tools.experiment_completion.nms_experiment_completion',lifecycle_lock=Lock,start_registration=lambda *a:None),
                      'm8mobility_trace':module('m8mobility_trace',experiment_trace_boundary=contextlib.nullcontext)}
             with patch.dict(sys.modules,modules),patch.object(runtime,'store',return_value=self.st),patch.object(runtime,'reset'),patch.object(runtime,'freeze'),patch.object(runtime,'now',return_value=NOW),patch.object(positioning,'NmsPositioningPort',return_value=port),patch.object(registration,'compile_operations',side_effect=self.ops):
                 await asyncio.wait_for(runtime._attempt(self.uid,self.d),4)

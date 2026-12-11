@@ -63,8 +63,8 @@ class Base(unittest.TestCase):
         self.r.set(gate.prefix()+":worker_lock",gate.OWNER)
         self.d=self.st.claim(self.uid,gate.OWNER,NOW)
         self.calls=[]
-        from nms_battery import BatteryStore
-        import nms_battery_api
+        from tools.battery.nms_battery import BatteryStore
+        import tools.battery.nms_battery_api as nms_battery_api
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         stub = patch.object(nms_battery_api, "battery_store", return_value=BatteryStore(Path(temp.name)/"battery.json"))
         stub.start(); self.addCleanup(stub.stop)
@@ -293,7 +293,7 @@ class Worker(Base):
         import contextlib
         modules={"tools.preparation.nms_static_readiness":module("tools.preparation.nms_static_readiness",check_targets=health),
                  "tools.preparation.nms_preparation_positioning":module("tools.preparation.nms_preparation_positioning",NmsPositioningPort=lambda:object(),position_once=position,PositioningError=ValueError),
-                 "nms_experiment_completion":module("nms_experiment_completion",lifecycle_lock=Lock,start_registration=lambda *a:self.calls.append("timer")),
+                 "tools.experiment_completion.nms_experiment_completion":module("tools.experiment_completion.nms_experiment_completion",lifecycle_lock=Lock,start_registration=lambda *a:self.calls.append("timer")),
                  "m8mobility_trace":module("m8mobility_trace",experiment_trace_boundary=contextlib.nullcontext)}
         import tools.preparation.nms_preparation_registration as registration
         with patch.dict(sys.modules,modules),patch.object(runtime,"reset",side_effect=lambda d:self.calls.append("reset")),patch.object(runtime,"freeze"),patch.object(runtime,"now",return_value=NOW),patch.object(registration,"compile_operations",side_effect=self.ops):
@@ -410,7 +410,7 @@ class Integration(Base):
             def acquire(self,**kw):return True
             def release(self):pass
         env["lifecycle_lock"]=Lock
-        selected("nms_experiment_completion.py",{"restore_pending"},env)
+        selected("tools/experiment_completion/nms_experiment_completion.py",{"restore_pending"},env)
         env["restore_pending"]();self.assertEqual(self.calls,[])
     def test_registration_validates_before_creating_any_pending_identity(self):
         import tools.preparation.nms_preparation_registration as registration
@@ -419,7 +419,7 @@ class Integration(Base):
             filename="bad.csv"
             async def read(self):return b"bad"
         m4=module("m4Commands",__file__=str(ROOT/"m4Commands.py"),_nms_lab_id=lambda:"DemoRoom")
-        mods={"m4Commands":m4,"m8mobility":module("m8mobility"),"nms_experiment_completion":module("nms_experiment_completion")}
+        mods={"m4Commands":m4,"m8mobility":module("m8mobility"),"tools.experiment_completion.nms_experiment_completion":module("tools.experiment_completion.nms_experiment_completion")}
         old=self.r.get(self.st.active_key)
         with patch.dict(sys.modules,mods),patch.object(registration,"validate",side_effect=ValueError("invalid CSV")):
             with self.assertRaises(HTTPException) as cm:asyncio.run(registration.register(Upload(),None,None))
@@ -438,7 +438,7 @@ class Integration(Base):
             _require_empty_experiment_registry=lambda:None,m1Registry=types.SimpleNamespace(require_whitelisted=lambda s:None),
             _registration_route_previews=lambda *a:([],{"status":"ok"}))
         mods={"m4Commands":m4,"m8mobility":module("m8mobility",_get_state=lambda s:"s0idle"),
-              "nms_experiment_completion":module("nms_experiment_completion",lifecycle_lock=Lock)}
+              "tools.experiment_completion.nms_experiment_completion":module("tools.experiment_completion.nms_experiment_completion",lifecycle_lock=Lock)}
         with patch.dict(sys.modules,mods),patch.object(registration,"validate",return_value=(manifest(),{"ok":True})):
             result=asyncio.run(registration.register(Upload(),None,None))
         d=self.st.load(result["registration_uid"])
@@ -492,7 +492,7 @@ class WorkerLoop(Base):
             self.calls.append("timer");self.r.xadd(self.config.KEY_EXPERIMENT_REGISTRY,dict(fields,state="completed"));self.r.xdel(self.config.KEY_EXPERIMENT_REGISTRY,xid)
         real_sleep=asyncio.sleep
         async def fast_sleep(_):await real_sleep(0)
-        mods={"m8mobility":mobility,"nms_experiment_completion":module("nms_experiment_completion",start_registration=timer)}
+        mods={"m8mobility":mobility,"tools.experiment_completion.nms_experiment_completion":module("tools.experiment_completion.nms_experiment_completion",start_registration=timer)}
         with patch.dict(sys.modules,mods),patch.object(runtime,"freeze"),patch.object(runtime,"quiescent",return_value=True),patch.object(runtime,"now",return_value=NOW),patch.object(runtime,"_attempt",side_effect=attempt),patch.object(runtime.asyncio,"sleep",side_effect=fast_sleep):
             asyncio.run(runtime._manage_one(self.uid))
         self.assertEqual(self.calls,["clear","timer"])

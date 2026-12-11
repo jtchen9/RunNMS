@@ -571,6 +571,8 @@ def macro_start_pose_issues(
         try:
             tol_x = float(macro_cfg["runtime_tolerance_x_m"])
             tol_y = float(macro_cfg["runtime_tolerance_y_m"])
+            if any(not math.isfinite(t) or t < 0.0 for t in (tol_x, tol_y)):
+                raise ValueError("X/Y tolerances must be finite and nonnegative")
         except Exception as e:
             return [{
                 "level": "error",
@@ -578,7 +580,10 @@ def macro_start_pose_issues(
                 "message": f"macro config has a bad runtime tolerance: {type(e).__name__}: {e}",
                 "suggestion": "Fix runtime_tolerance_x_m/runtime_tolerance_y_m in macro_policy.json.",
             }]
-        if abs(dx) <= tol_x and abs(dy) <= tol_y:
+        # X bounds doorway alignment; Y bounds error along the ramp approach.
+        # Both axis limits must pass, including their floating-point boundaries.
+        if (math.isfinite(dx) and math.isfinite(dy)
+                and abs(dx) <= tol_x + 1e-9 and abs(dy) <= tol_y + 1e-9):
             return []
         tolerance_detail = f"x_tolerance={tol_x:.3f} m, y_tolerance={tol_y:.3f} m"
     else:

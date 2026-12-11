@@ -368,7 +368,7 @@ class ProbeTests(unittest.TestCase):
         self.lock=types.SimpleNamespace(acquire=lambda **k:True,owned=lambda:True,release=lambda:None)
         modules={"config":types.SimpleNamespace(r=self.redis,KEY_EXPERIMENT_REGISTRY="experiments",NMS_ID="DemoRoom"),
                  "utility":types.SimpleNamespace(local_ts=lambda:NOW),
-                 "nms_experiment_completion":types.SimpleNamespace(lifecycle_lock=lambda:self.lock)}
+                 "tools.experiment_completion.nms_experiment_completion":types.SimpleNamespace(lifecycle_lock=lambda:self.lock)}
         p=patch.dict(sys.modules,modules); p.start(); self.addCleanup(p.stop)
         p=patch.object(self.probe.Web,"configured",return_value=self.web); p.start(); self.addCleanup(p.stop)
 

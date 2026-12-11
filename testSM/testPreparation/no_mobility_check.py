@@ -21,7 +21,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT),str(ROOT/'sitemap/CommonCheckers')]
 import fakeredis
 from fastapi import HTTPException
-from checker.registration_csv import parse_registration_csv,CSV_COLUMNS,CsvFormatError
+from sitemap.CommonCheckers.checker.registration_csv import parse_registration_csv,CSV_COLUMNS,CsvFormatError
 from tools.preparation.nms_preparation_policy import apply_policy,check_policy_unchanged,mobility_positions
 from tools.preparation.nms_preparation_registration import validate,compile_operations
 from tools.preparation.nms_preparation_lifecycle import Lifecycle
@@ -149,7 +149,7 @@ class Checks(unittest.TestCase):
    return dict(status='measured' if kw['measure_only'] else 'ready')
   modules={'tools.preparation.nms_static_readiness':mod('tools.preparation.nms_static_readiness',check_targets=health),
    'tools.preparation.nms_preparation_positioning':mod('tools.preparation.nms_preparation_positioning',NmsPositioningPort=lambda:object(),position_once=position,PositioningError=ValueError),
-   'nms_experiment_completion':mod('nms_experiment_completion',lifecycle_lock=Lock,start_registration=lambda *a:calls.append('completion_timer')),
+   'tools.experiment_completion.nms_experiment_completion':mod('tools.experiment_completion.nms_experiment_completion',lifecycle_lock=Lock,start_registration=lambda *a:calls.append('completion_timer')),
    'm8mobility_trace':mod('m8mobility_trace',experiment_trace_boundary=contextlib.nullcontext),
    'm4Commands':mod('m4Commands',_resolve_operator_args=lambda s,a,v:v,_resolve_ap_sta_alias=lambda a,v:v)}
   with patch.dict(sys.modules,modules),patch.object(runtime,'reset'),patch.object(runtime,'freeze'),patch.object(runtime,'now',return_value=NOW):
@@ -199,7 +199,7 @@ class Checks(unittest.TestCase):
   modules={'m4Commands':mod('m4Commands',__file__=str(ROOT/'m4Commands.py'),_nms_lab_id=lambda:'OfficeWithoutMap',
       m1Registry=self.registry,_require_empty_experiment_registry=lambda:None,_registration_route_previews=forbidden),
     'm8mobility':mod('m8mobility',_get_state=lambda s:'s7stopped'),
-    'nms_experiment_completion':mod('nms_experiment_completion',lifecycle_lock=Lock)}
+    'tools.experiment_completion.nms_experiment_completion':mod('tools.experiment_completion.nms_experiment_completion',lifecycle_lock=Lock)}
   with patch.dict(sys.modules,modules):result=asyncio.run(reg.register(Upload(),None,'trial'))
   self.assertTrue(result['registered']);self.assertEqual(result['state'],'preparing')
   self.assertEqual(result['route_preview']['status'],'not_applicable')

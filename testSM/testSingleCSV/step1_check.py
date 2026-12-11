@@ -18,7 +18,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT/'sitemap/CommonCheckers'))
-from experiment_csv import parse_registration_csv, CsvFormatError, CSV_COLUMNS
+from sitemap.CommonCheckers.checker.registration_csv import parse_registration_csv, CsvFormatError, CSV_COLUMNS
 from tools.preparation.nms_preparation_positioning import position_once, PositioningError
 from checker.initialization_rules import check_prepared_mobility_sequence
 from checker.script_model import ScriptRow

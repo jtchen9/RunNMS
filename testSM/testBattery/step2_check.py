@@ -24,9 +24,9 @@ try:
     from fastapi.testclient import TestClient
 except ImportError:
     raise SystemExit("Test dependencies: python -m pip install fastapi httpx python-multipart")
-import nms_battery_api as api
+import tools.battery.nms_battery_api as api
 import tools.preparation.nms_preparation_registration as registration
-from nms_battery import BatteryStore, TIME_FMT
+from tools.battery.nms_battery import BatteryStore, TIME_FMT
 
 A, B = "twin-scout-alpha", "twin-scout-bravo"
 T0, T1 = "2026-12-08-08:00:00", "2026-12-08-09:00:00"
@@ -106,12 +106,11 @@ class Step2(unittest.TestCase):
                                  _nms_lab_id=lambda: "DemoRoom", _require_empty_experiment_registry=require_empty,
                                  m1Registry=types.SimpleNamespace(require_whitelisted=lambda name: None)),
             "m8mobility": module("m8mobility", _get_state=lambda scanner: "s0idle"),
-            "nms_experiment_completion": module("nms_experiment_completion", lifecycle_lock=lambda: self.lock),
+            "tools.experiment_completion.nms_experiment_completion": module("tools.experiment_completion.nms_experiment_completion", lifecycle_lock=lambda: self.lock),
             "tools.preparation.nms_preparation_runtime": module("tools.preparation.nms_preparation_runtime", store=lambda: runtime_store,
                                               wake=lambda: self.calls.append("wake")),
             "tools.preparation.nms_preparation_gate": module("tools.preparation.nms_preparation_gate", ACTIVITY=threading.RLock(),
                                            active=lambda: self.doc),
-            "experiment_csv": module("experiment_csv", CsvFormatError=type("CsvFormatError", (ValueError,), {})),
         }
         for context in [patch.dict(sys.modules, self.mods),
                         patch.object(api, "battery_store", return_value=self.store),
@@ -333,7 +332,7 @@ class Step2(unittest.TestCase):
         self.accepted({A: 80})
         self.now = T1
         before = self.path.read_bytes()
-        with patch("nms_battery.os.replace", side_effect=OSError("disk full")):
+        with patch("tools.battery.nms_battery.os.replace", side_effect=OSError("disk full")):
             with self.assertLogs(api.logger, level="ERROR"):
                 self.assertEqual(self.update(70).status_code, 500)
         self.assertEqual(self.path.read_bytes(), before)
@@ -360,7 +359,7 @@ class Step2(unittest.TestCase):
                          {"alpha": 100, "bravo": 100, "charlie": 100, "delta": 100})
         self.assertEqual(fields["properties"]["battery_profile"]["default"], "heavy")
         text = (ROOT / "m4Commands.py").read_text(encoding="utf-8-sig")
-        self.assertIn("from nms_battery_api import router as battery_router", text)
+        self.assertIn("from tools.battery.nms_battery_api import router as battery_router", text)
         self.assertIn("router.include_router(battery_router)", text)
 
 

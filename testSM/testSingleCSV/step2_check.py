@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[2]
 COMMON=ROOT/'sitemap/CommonCheckers'
 AUTHOR=ROOT/'sitemap/DemoRoom/script_authoring'
 sys.path.insert(0,str(COMMON));sys.path.insert(0,str(ROOT))
-from experiment_csv import parse_registration_csv, CsvFormatError, CSV_COLUMNS
+from checker.registration_csv import parse_registration_csv, CsvFormatError, CSV_COLUMNS
 from single_csv_authoring import prepare_export, reminder_issues, planned_poses_bytes, expected_reminders
 from checker.checker_runner import validate_script
 A,B='twin-scout-alpha','twin-scout-bravo'

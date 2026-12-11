@@ -15,7 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ap_power_normalization import BeaconCatalog, normalize_measurements, number
+from tools.ap_power_normalization import BeaconCatalog, normalize_measurements, number
 from tools.ap_txpower import digest, require
 
 

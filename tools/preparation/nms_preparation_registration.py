@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 
 def validate(raw, poses_raw, root, site_id):
-    from experiment_csv import parse_registration_csv
+    from sitemap.CommonCheckers.checker.registration_csv import parse_registration_csv
     from tools.preparation.nms_preparation_policy import apply_policy, mobility_positions
     manifest=apply_policy(parse_registration_csv(raw,poses_raw))
     positions=mobility_positions(manifest)
@@ -115,10 +115,9 @@ async def register(csv_file,initial_poses_file,session_id,*,
                    initial_battery_percentages=None,battery_profile="heavy"):
     import asyncio
     import config,utility,m4Commands,m8mobility
-    import nms_experiment_completion as completion
     import tools.preparation.nms_preparation_runtime as runtime
     from tools.preparation.nms_preparation_gate import ACTIVITY,active
-    from experiment_csv import CsvFormatError
+    from sitemap.CommonCheckers.checker.registration_csv import CsvFormatError
     filename=(csv_file.filename or "").strip()
     if not filename.lower().endswith(".csv") or not Path(filename).stem:
         raise HTTPException(400,"A named command CSV is required")
@@ -131,7 +130,7 @@ async def register(csv_file,initial_poses_file,session_id,*,
     except ValueError as e:raise HTTPException(422,str(e)) from e
     names=sorted({c["scanner"] for c in manifest["commands"]}|{p["scanner"] for p in manifest["initial_positions"]})
     for name in names:m4Commands.m1Registry.require_whitelisted(name)
-    from nms_battery_api import registration_inputs, initialize_registration
+    from tools.battery.nms_battery_api import registration_inputs, initialize_registration
     battery_robots=sorted({p["scanner"] for p in manifest["initial_positions"]})
     battery_initial=registration_inputs(initial_battery_percentages,battery_profile,battery_robots)
     from tools.preparation.nms_preparation_policy import mobility_positions
@@ -139,7 +138,8 @@ async def register(csv_file,initial_poses_file,session_id,*,
         routes,preview=await asyncio.to_thread(m4Commands._registration_route_previews,raw,planned_poses_csv(manifest))
     else:
         routes,preview=[],dict(status="not_applicable",png_count=0,reason="No mobility preparation or commands")
-    lock=completion.lifecycle_lock()
+    from tools.experiment_completion.nms_experiment_completion import lifecycle_lock
+    lock=lifecycle_lock()
     if not lock.acquire(blocking=False):raise HTTPException(409,"Experiment lifecycle is busy")
     try:
         with ACTIVITY:

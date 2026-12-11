@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import math
 import re
-from ap_power_normalization import BeaconCatalog, normalize_measurements
+from tools.ap_power_normalization import BeaconCatalog, normalize_measurements
 
 SCHEMA = 'ax210-minute-report-1'
 

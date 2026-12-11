@@ -19,14 +19,14 @@ from tools.preparation.nms_preparation_delivery import Store, Delivery, Web, TIM
 def run(mode):
     import config
     import utility
-    import nms_experiment_completion
+    from tools.experiment_completion.nms_experiment_completion import lifecycle_lock
     r = config.r
     prefix = config.KEY_EXPERIMENT_REGISTRY + ":preparation_web_probe"
     store, web = Store(r, prefix), Web.configured()
     transcript = []
     uid = r.get(prefix + ":current")
     if isinstance(uid, bytes): uid = uid.decode()
-    lock = nms_experiment_completion.lifecycle_lock()
+    lock = lifecycle_lock()
     if not lock.acquire(blocking=False):
         raise RuntimeError("Experiment lifecycle is busy; run the probe when idle")
     try:

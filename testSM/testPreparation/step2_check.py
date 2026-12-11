@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from experiment_csv import parse_registration_csv
+from sitemap.CommonCheckers.checker.registration_csv import parse_registration_csv
 from tools.preparation.nms_experiment_preparation import Preparation, PreparationError, ceil_minute, TIME_FMT
 
 A, B = 'twin-scout-alpha', 'twin-scout-bravo'

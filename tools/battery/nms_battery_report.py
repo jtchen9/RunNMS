@@ -1,6 +1,6 @@
 """Optional estimates frozen at the NMS status snapshot's local timestamp."""
 import logging
-from nms_battery import BatteryStore, _time
+from tools.battery.nms_battery import BatteryStore, _time
 
 logger = logging.getLogger(__name__)
 

@@ -5,7 +5,7 @@ from typing import Annotated, List, Tuple
 from fastapi import APIRouter, Body, HTTPException
 from pydantic import Field, StrictBool, StrictStr
 
-from nms_battery import BatteryStore, _percent, _profile
+from tools.battery.nms_battery import BatteryStore, _percent, _profile
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -100,7 +100,7 @@ def update_battery(body: Annotated[List[BatteryReading], Body(
     """Update several robots atomically in the current experiment; no ID input."""
     import config
     import utility
-    from nms_experiment_completion import lifecycle_lock
+    from tools.experiment_completion.nms_experiment_completion import lifecycle_lock
     from tools.preparation.nms_preparation_gate import ACTIVITY, active
 
     lock = lifecycle_lock()
