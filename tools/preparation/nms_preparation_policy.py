@@ -15,7 +15,7 @@ def mobility_positions(manifest):
 
 def apply_policy(manifest):
     import config, m1Registry
-    names = {c["scanner"] for c in manifest["commands"]}
+    names = {c["scanner"] for c in manifest["commands"] if c["action"] != "scan.channel.refresh"}
     names.update(p["scanner"] for p in manifest["initial_positions"])
     for name in names:
         m1Registry.require_whitelisted(name)

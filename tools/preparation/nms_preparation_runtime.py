@@ -166,7 +166,7 @@ async def _attempt(uid,d):
         else:reset(d)
         d=st.stage(uid,OWNER,token,"health",now());wake()
         manifest = d["runtime"]["manifest"]
-        names = {command["scanner"] for command in manifest["commands"]}
+        names = {command["scanner"] for command in manifest["commands"] if command["action"] != "scan.channel.refresh"}
         names.update(position["scanner"] for position in manifest["initial_positions"])
         profiles = {}
         for command in manifest["commands"]:
@@ -250,6 +250,56 @@ async def _heartbeat(lock,lost):
             lost.set();return
 
 
+def read_scan_channels(aps, stamp):
+    """Use only operating frequencies from fresh AP iw snapshots."""
+    import config, utility
+    found = {}
+    for scanner in config.r.smembers(config.KEY_REGISTRY):
+        meta = config.r.hgetall(config.key_scanner_meta(scanner))
+        ap = (meta.get("ap_alias") or scanner).upper()
+        if ap not in aps or not meta.get("last_ap_poll"):
+            continue
+        age = (utility.parse_local_dt(stamp) - utility.parse_local_dt(meta["last_ap_poll"])).total_seconds()
+        if not 0 <= age <= 30:
+            continue
+        channels = {}
+        for radio in json.loads(meta.get("interfaces_json") or "[]"):
+            band, freq = radio.get("band"), radio.get("freq_mhz")
+            if band not in ("2.4g", "5g", "6g"):
+                continue
+            if type(freq) is not int or channels.setdefault(band, freq) != freq:
+                raise ValueError(f"{ap} missing or conflicting {band} primary")
+        if not channels or ap in found:
+            raise ValueError(f"{ap} missing or ambiguous iw data")
+        found[ap] = channels
+    missing = set(aps) - found.keys()
+    if missing:
+        raise ValueError(f"No fresh iw report for {sorted(missing)}")
+    return found
+
+
+def refresh_due(st, uid, rt, stamp):
+    for row, job in rt.get("channel_refreshes", {}).items():
+        if job["due"] > stamp or "checked_at" in job:
+            continue
+        try:
+            import utility
+            if (utility.parse_local_dt(stamp) - utility.parse_local_dt(job["due"])).total_seconds() > 30:
+                raise ValueError("Missed scheduled refresh")
+            result = dict(channels=read_scan_channels(job["aps"], stamp))
+        except (ValueError, TypeError, AttributeError) as exc:
+            result = dict(error=str(exc))
+
+        def save(doc):
+            current = doc["runtime"]["channel_refreshes"][row]
+            if "checked_at" not in current:
+                current.update(result, checked_at=stamp)
+            return doc
+        st.owned_edit(uid, save, OWNER)
+        _log.log(logging.ERROR if "error" in result else logging.INFO,
+                 "scan.channel.refresh %s row %s: %s", uid, row, result)
+
+
 async def _manage_one(uid):
     import config
     st=store()
@@ -277,6 +327,8 @@ async def _manage_one(uid):
                     st.finish(uid,OWNER);wake();return
             elif rt["released"]:
                 if _terminal_registry(uid):st.finish(uid,OWNER);wake();return
+                if rt.get("channel_refreshes"):
+                    refresh_due(st, uid, rt, now())
                 # Commit may have succeeded immediately before a process/error
                 # interrupted timer creation. Reinstall idempotently from Redis.
                 from tools.experiment_completion.nms_experiment_completion import start_registration

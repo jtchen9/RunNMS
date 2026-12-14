@@ -80,18 +80,26 @@ def compile_operations(manifest,start,identity):
     check_policy_unchanged(manifest)
     from datetime import timedelta
     scan_primary = None
+    commands = sorted(manifest["commands"], key=lambda c: (c["t_offset_sec"], c["row_number"]))
+    refresh = None
     if (identity["lab_id"].lower() == "demoroom"
-            and any(c["action"] == "scan.start" for c in manifest["commands"])):
+            and next((c["action"] for c in commands if c["action"] in
+                      ("scan.start", "scan.channel.refresh")), None) == "scan.start"):
         scan_primary = _controller_5ghz_primary(config, utility)
     ops=[]
-    for c in sorted(manifest["commands"],key=lambda x:(x["t_offset_sec"],x["row_number"])):
+    for c in commands:
+        if c["action"] == "scan.channel.refresh":
+            refresh = str(c["row_number"])
+            continue
         scanner,category,action=c["scanner"],c["category"].lower(),c["action"]
         args=dict(m4Commands._resolve_operator_args(scanner,action,m4Commands._resolve_ap_sta_alias(action,c["args"])))
         args["_experiment"]={k:identity[k] for k in ("lab_id","experiment_id","session_id","registration_uid")}
         meta={k:identity[k] for k in ("lab_id","experiment_id","session_id","registration_uid")}
         fields=dict(meta,execute_at=(start+timedelta(seconds=c["t_offset_sec"])).strftime(config.TIME_FMT),
                     created_at=utility.local_ts(),action=action,args_json=json.dumps(args,ensure_ascii=False))
-        if action == "scan.start" and scan_primary is not None:
+        if action == "scan.start" and refresh is not None:
+            fields["scan_refresh_row"] = refresh
+        elif action == "scan.start" and scan_primary is not None:
             fields["scan_5ghz_primary_mhz"] = str(scan_primary)
         if category=="mobility":
             fields.update(scanner=scanner,source="script_or_csv")
@@ -133,7 +141,7 @@ async def register(csv_file,initial_poses_file,session_id,*,
         )
     except CsvFormatError as e:raise HTTPException(422,e.as_dict()) from e
     except ValueError as e:raise HTTPException(422,str(e)) from e
-    names=sorted({c["scanner"] for c in manifest["commands"]}|{p["scanner"] for p in manifest["initial_positions"]})
+    names=sorted({c["scanner"] for c in manifest["commands"] if c["action"] != "scan.channel.refresh"}|{p["scanner"] for p in manifest["initial_positions"]})
     for name in names:m4Commands.m1Registry.require_whitelisted(name)
     from tools.battery.nms_battery_api import registration_inputs, initialize_registration
     battery_robots=sorted({p["scanner"] for p in manifest["initial_positions"]})

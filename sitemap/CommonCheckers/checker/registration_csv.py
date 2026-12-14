@@ -143,7 +143,8 @@ def parse_registration_csv(command_bytes: bytes, initial_poses_bytes: bytes | No
                          'original_a_to_e': row[:5], 'display_time_cell': row[7]})
     if not commands:
         _fail('EMPTY_SCRIPT', 'At least one executable command row is required.')
-    robot_targets = {c['scanner'] for c in commands if c['category'].strip().lower() not in {'ap', 'ap_meta'}}
+    robot_targets = {c['scanner'] for c in commands if c['category'].strip().lower() not in {'ap', 'ap_meta'}
+                     and c['action'] != 'scan.channel.refresh'}
     if not positions and robot_targets:
         _fail('MISSING_INITIAL_BLOCK', 'Fill the contiguous initial roster in I2/J2 onward.')
     by_robot = {}

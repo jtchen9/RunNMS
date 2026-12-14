@@ -14,6 +14,7 @@ if str(COMMON_DIR) not in sys.path:
     sys.path.insert(0, str(COMMON_DIR))
 
 from checker.checker_runner import validate_script
+from checker.registration_csv import CsvFormatError
 from checker.initialization_rules import (
     check_first_mobility_command,
     check_initial_poses_exist,
@@ -40,25 +41,17 @@ class ScanCommandIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             script_path = temp_path / "experiment_script.csv"
-            poses_path = temp_path / "initial_poses.csv"
 
             script_path.write_text(
-                "scanner,t_offset_sec,category,action,args_json\n"
-                'twin-scout-delta,0,scan,scan.start,"{}"\n'
-                'twin-scout-delta,10,scan,scan.once,"{}"\n'
-                'twin-scout-delta,20,scan,scan.stop,"{}"\n',
-                encoding="utf-8",
-            )
-            poses_path.write_text(
-                "scanner,intended_x_m,intended_y_m,intended_heading_deg,"
-                "position_tolerance_m,heading_tolerance_deg\n"
-                "twin-scout-delta,3.9,4.4,270,0.2,10\n",
+                "scanner,t_offset_sec,category,action,args_json,reentry_robot,reentry_xy,,initial_robot,initial_xy\n"
+                'twin-scout-delta,0,scan,scan.start,"{}",,,,twin-scout-delta,\n'
+                'twin-scout-delta,10,scan,scan.once,"{}",,,,,\n'
+                'twin-scout-delta,20,scan,scan.stop,"{}",,,,,\n',
                 encoding="utf-8",
             )
 
             report = validate_script(
                 script_csv=script_path,
-                initial_poses_csv=poses_path,
                 common_dir=COMMON_DIR,
                 site_dir=SITE_DIR,
             )
@@ -72,54 +65,42 @@ class ScanCommandIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             script_path = temp_path / "experiment_script.csv"
-            poses_path = temp_path / "initial_poses.csv"
 
             script_path.write_text(
-                "scanner,t_offset_sec,category,action,args_json\n"
-                'unknown-robot,0,scan,scan.once,"{}"\n',
-                encoding="utf-8",
-            )
-            poses_path.write_text(
-                "scanner,intended_x_m,intended_y_m,intended_heading_deg,"
-                "position_tolerance_m,heading_tolerance_deg\n"
-                "twin-scout-delta,3.9,4.4,270,0.2,10\n",
+                "scanner,t_offset_sec,category,action,args_json,reentry_robot,reentry_xy,,initial_robot,initial_xy\n"
+                'unknown-robot,0,scan,scan.once,"{}",,,,twin-scout-delta,\n',
                 encoding="utf-8",
             )
 
-            report = validate_script(
-                script_csv=script_path,
-                initial_poses_csv=poses_path,
-                common_dir=COMMON_DIR,
-                site_dir=SITE_DIR,
-            )
+            with self.assertRaises(CsvFormatError) as error:
+                validate_script(script_csv=script_path, common_dir=COMMON_DIR, site_dir=SITE_DIR)
+            self.assertEqual(error.exception.code, "MISSING_INITIAL_ROBOTS")
 
-        self.assertFalse(report["ok"])
-        self.assertIn(
-            "SCAN_COMMAND_BAD_TARGET",
-            [str(issue.get("code")) for issue in report["issues"]],
-        )
+    def test_refresh_uses_lan_site_and_no_robot_roster_entry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "survey.csv"
+            script.write_text(
+                "scanner,t_offset_sec,category,action,args_json,reentry_robot,reentry_xy,,initial_robot,initial_xy\n"
+                'NMS,0,scan,scan.channel.refresh,"{""aps"":[""AP2""]}",,,,twin-scout-foxtrot,\n'
+                'twin-scout-foxtrot,30,scan,scan.start,{},,,,,\n', encoding="utf-8")
+            for site in ("SharedOffice", "DemoRoom"):
+                report = validate_script(script_csv=script, common_dir=COMMON_DIR,
+                                         site_dir=SITE_DIR, association_site_id=site)
+                self.assertEqual(report["ok"], site == "SharedOffice", report["issues"])
 
     def test_checker_runner_rejects_unknown_scan_action(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             script_path = temp_path / "experiment_script.csv"
-            poses_path = temp_path / "initial_poses.csv"
 
             script_path.write_text(
-                "scanner,t_offset_sec,category,action,args_json\n"
-                'twin-scout-delta,0,scan,scan.invalid,"{}"\n',
-                encoding="utf-8",
-            )
-            poses_path.write_text(
-                "scanner,intended_x_m,intended_y_m,intended_heading_deg,"
-                "position_tolerance_m,heading_tolerance_deg\n"
-                "twin-scout-delta,3.9,4.4,270,0.2,10\n",
+                "scanner,t_offset_sec,category,action,args_json,reentry_robot,reentry_xy,,initial_robot,initial_xy\n"
+                'twin-scout-delta,0,scan,scan.invalid,"{}",,,,twin-scout-delta,\n',
                 encoding="utf-8",
             )
 
             report = validate_script(
                 script_csv=script_path,
-                initial_poses_csv=poses_path,
                 common_dir=COMMON_DIR,
                 site_dir=SITE_DIR,
             )

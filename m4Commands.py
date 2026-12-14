@@ -1713,6 +1713,19 @@ def _collect_due_commands_registered(scanner: str, limit: int, server_now_str: s
 
         f2 = dict(fields)
         f2["cmd_id"] = xid
+        if fields.get("scan_refresh_row"):
+            from tools.preparation.nms_preparation_gate import active
+            doc = active()
+            if not doc or doc["snapshot"]["registration_uid"] != fields.get("registration_uid"):
+                continue
+            job = doc["runtime"].get("channel_refreshes", {}).get(fields["scan_refresh_row"], {})
+            if "checked_at" not in job:
+                continue
+            if "error" in job:
+                f2["scan_refresh_error"] = job["error"]
+            else:
+                frequencies = sorted({f for radios in job["channels"].values() for f in radios.values()})
+                f2["scan_channels_mhz"] = json.dumps(frequencies)
 
         try:
             f2["execute_at"] = utility.parse_local_dt(f2.get("execute_at", "")).strftime(config.TIME_FMT)

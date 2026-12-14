@@ -101,6 +101,8 @@ def check_device_targets(
     issues: List[Dict[str, Any]] = []
 
     for row in rows:
+        if row.action == "scan.channel.refresh":
+            continue  # NMS target checked with site-specific AP arguments
         if row.category == "sta" and (row.scanner not in initial_pose_scanners or row.scanner in ap_scanners):
             issues.append({
                 "level": "error", "code": "STA_COMMAND_BAD_TARGET",

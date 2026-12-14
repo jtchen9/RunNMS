@@ -180,22 +180,15 @@ class CommandArgumentRuleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             script_path = temp_path / "experiment_script.csv"
-            poses_path = temp_path / "initial_poses.csv"
 
             script_path.write_text(
-                "scanner,t_offset_sec,category,action,args_json\n"
-                'twin-scout-delta,0,scan,scan.once,"{""force"":true}"\n',
-                encoding="utf-8",
-            )
-            poses_path.write_text(
-                "scanner,intended_x_m,intended_y_m,intended_heading_deg,"
-                "position_tolerance_m,heading_tolerance_deg\n",
+                "scanner,t_offset_sec,category,action,args_json,reentry_robot,reentry_xy,,initial_robot,initial_xy\n"
+                'twin-scout-delta,0,scan,scan.once,"{""force"":true}",,,,twin-scout-delta,\n',
                 encoding="utf-8",
             )
 
             report = validate_script(
                 script_csv=script_path,
-                initial_poses_csv=poses_path,
                 common_dir=COMMON_DIR,
                 site_dir=SITE_DIR,
             )
