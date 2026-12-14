@@ -3,19 +3,26 @@ import json
 import redis
 import socket
 
-# One NMS per site. Hostnames are matched case-insensitively.
-# Both report identities must come from this mapping.
-NMS_SITE_BY_HOSTNAME = {
+# The backend dashboard name and the physical LAN site are independent.
+# Keep routing reports to DemoRoom until the other dashboards are ready.
+NMS_NORTHBOUND_BY_HOSTNAME = {
     "jt-lab": "DemoRoom",
-    "jt-home": "DemoRoom",    # Later: TinyHome
-    "jt-office": "DemoRoom",  # Later: SharedOffice
+    "jt-home": "DemoRoom",
+    "jt-office": "DemoRoom",
+}
+NMS_LAN_BY_HOSTNAME = {
+    "jt-lab": "DemoRoom",
+    "jt-home": "TinyHome",
+    "jt-office": "SharedOffice",
 }
 hostname = socket.gethostname()
 try:
-    NMS_NAME = NMS_SITE_BY_HOSTNAME[hostname.strip().lower()]
+    hostname_key = hostname.strip().lower()
+    NMS_NAME = NMS_NORTHBOUND_BY_HOSTNAME[hostname_key]
+    NMS_LAN_SITE = NMS_LAN_BY_HOSTNAME[hostname_key]
 except KeyError:
     raise RuntimeError(
-        f"Unknown NMS hostname {hostname!r}; add it to NMS_SITE_BY_HOSTNAME in config.py"
+        f"Unknown NMS hostname {hostname!r}; check the hostname mappings in config.py"
     ) from None
 # Fixed NMS coordinates in metres in the site map frame; None means unknown.
 NMS_LOCATION = {"mode": "fixed", "x": 5.9, "y": 2.8, "z": None}
@@ -232,6 +239,7 @@ TRAFFIC_EVENT_TEMP_MAXLEN: int = 5000
 # -------------------
 # 8) Mobility
 # -------------------
+# Mobility needs a complete site map and safety policy before using NMS_LAN_SITE.
 MOBILITY_SITE_NAME = "DemoRoom"
 MOBILITY_SITEMAP_ROOT = Path(r".\sitemap")
 

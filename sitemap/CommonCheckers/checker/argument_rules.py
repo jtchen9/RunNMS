@@ -47,6 +47,8 @@ def _is_finite_number(value: Any) -> bool:
 def check_command_arguments(
     rows: List[ScriptRow],
     policy: Dict[str, Any],
+    *,
+    site_id: str | None = None,
 ) -> List[Dict[str, Any]]:
     """
     Validate the public argument contract of every admitted script command.
@@ -86,6 +88,15 @@ def check_command_arguments(
             continue
 
         args = row.args or {}
+        if row.action == "sta.ap.associate" and ("target_ap" in args or "band" in args):
+            try:
+                args = normalize_operator_args(row.scanner, row.action, args, policy, site_id=site_id)
+            except ValueError as exc:
+                issues.append(_row_issue(
+                    row, code="COMMAND_OPERATOR_ARGS_INVALID",
+                    message=str(exc), suggestion="Use a local target_ap and band.",
+                ))
+                continue
         if row.action == "ap.backhaul.steer":
             try:
                 normalize_operator_args(row.scanner, row.action, row.args, policy)

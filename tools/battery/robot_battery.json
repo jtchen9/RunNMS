@@ -2,32 +2,12 @@
   "schema_version": 1,
   "rates": {},
   "active": {
-    "registration_uid": "d81a229e43cd453b8f1285e9bf2cb46b",
-    "registered_at": "2026-12-09-15:52:53",
+    "registration_uid": "fadece95ff3b4343920fd75c40a385ad",
+    "registered_at": "2026-12-14-11:07:03",
     "participants": [
-      "twin-scout-alpha",
-      "twin-scout-bravo",
-      "twin-scout-charlie",
-      "twin-scout-delta"
+      "twin-scout-foxtrot"
     ],
     "profile": "heavy",
-    "readings": {
-      "twin-scout-alpha": {
-        "percent": 94.0,
-        "measured_at": "2026-12-09-15:52:53"
-      },
-      "twin-scout-bravo": {
-        "percent": 94.0,
-        "measured_at": "2026-12-09-15:52:53"
-      },
-      "twin-scout-charlie": {
-        "percent": 94.0,
-        "measured_at": "2026-12-09-15:52:53"
-      },
-      "twin-scout-delta": {
-        "percent": 94.0,
-        "measured_at": "2026-12-09-15:52:53"
-      }
-    }
+    "readings": {}
   }
 }

@@ -792,7 +792,7 @@ def _resolve_ap_sta_alias(action: str, args: Any) -> Any:
 
 def _resolve_operator_args(scanner: str, action: str, args: Any) -> Any:
     """Use the same operator argument contract as the offline script checker."""
-    if action not in ("ap.backhaul.steer", "system.shutdown"):
+    if action not in ("ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
         return args
     common_dir = Path(__file__).resolve().parent / "sitemap" / "CommonCheckers"
     if str(common_dir) not in sys.path:
@@ -803,7 +803,7 @@ def _resolve_operator_args(scanner: str, action: str, args: Any) -> Any:
     except (ImportError, OSError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="unable to load shared operator command policy") from exc
     try:
-        return normalize_operator_args(scanner, action, args, policy)
+        return normalize_operator_args(scanner, action, args, policy, site_id=config.NMS_LAN_SITE)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

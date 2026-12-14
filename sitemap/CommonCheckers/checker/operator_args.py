@@ -1,16 +1,55 @@
 """Shared public argument normalization; does not mutate caller arguments."""
 import re
 
-from .device_identity import backhaul_macs
+from .device_identity import backhaul_macs, identity_table
 
 _MAC = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
 
 
-def normalize_operator_args(scanner, action, args, policy):
-    if action not in ("ap.backhaul.steer", "system.shutdown"):
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+
+
+def _association_args(args, policy, site_id):
+    result = dict(args)
+    if args.keys() - {"target_ap", "band", "bssid", "profile_uuid", "interface", "_experiment"}:
+        raise ValueError("unsupported station association arguments")
+    if args.get("interface", "ax210") != "ax210":
+        raise ValueError("interface must be ax210")
+    if "target_ap" in args or "band" in args:
+        if "bssid" in args or "profile_uuid" in args:
+            raise ValueError("use target_ap and band, or bssid and profile_uuid")
+        ap, band = args.get("target_ap"), args.get("band")
+        if not isinstance(ap, str) or not isinstance(band, str):
+            raise ValueError("target_ap and band must both be strings")
+        ap, band = ap.strip().upper(), band.strip().upper()
+        sites = policy.get("sta_association_sites", {})
+        site = sites.get(site_id)
+        if not site:
+            raise ValueError(f"no AX210 association profile configured for site {site_id!r}")
+        if ap not in site["aps"]:
+            raise ValueError(f"{ap} is not configured for site {site_id}")
+        bssid = identity_table(policy)["aps"].get(ap, {}).get("fronthaul", {}).get(band)
+        if bssid is None:
+            raise ValueError(f"no fronthaul BSSID configured for {ap}/{band}")
+        result.pop("target_ap")
+        result.pop("band")
+        result.update(bssid=bssid, profile_uuid=site["profile_uuid"])
+    bssid, profile = result.get("bssid"), result.get("profile_uuid")
+    if (not isinstance(bssid, str) or not _MAC.fullmatch(bssid)
+            or bssid == "00:00:00:00:00:00" or int(bssid[:2], 16) & 1):
+        raise ValueError("bssid must be a nonzero unicast MAC address")
+    if not isinstance(profile, str) or not _UUID.fullmatch(profile):
+        raise ValueError("profile_uuid must use the hexadecimal 8-4-4-4-12 UUID format")
+    return result
+
+
+def normalize_operator_args(scanner, action, args, policy, *, site_id=None):
+    if action not in ("ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
         return args
     if not isinstance(args, dict):
         raise ValueError("command args must be a JSON object")
+    if action == "sta.ap.associate":
+        return _association_args(args, policy, site_id)
     result = dict(args)
     if action == "system.shutdown":
         wait = args.get("time_to_wait", 60)

@@ -85,6 +85,7 @@ def validate_script(
     report_json: Optional[str | Path] = None,
     normalized_script_csv: Optional[str | Path] = None,
     prepared_manifest: Optional[Dict[str, Any]] = None,
+    association_site_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     script_csv = Path(script_csv)
     # I/J is the pose source even when the NMS supplies its internal adapter argument.
@@ -102,6 +103,7 @@ def validate_script(
     version_file = site_dir / "script_authoring" / "VERSION.json"
     site_id, site_version = (_load_site_version(site_dir) if version_file.exists() or needs_geometry
                              else (site_dir.name, "not_applicable_no_mobility"))
+    association_site_id = association_site_id or site_id
     policy = _load_json(common_dir / "config" / "script_policy.json")
     def geometry_config(name):
         return _load_json(site_dir / "script_authoring" / "config" / name) if needs_geometry else {}
@@ -112,6 +114,7 @@ def validate_script(
     ap_file = site_dir / "script_authoring" / "config" / "ap_roster.json"
     ap_roster = _load_json(ap_file) if ap_file.exists() else {"aps": []}
     from checker.script_model import ScriptRow, InitialPose
+    from checker.operator_args import normalize_operator_args
     source_rows = [ScriptRow(c["row_number"],c["scanner"],c["t_offset_sec"],c["category"].lower(),c["action"],c["args"])
                    for c in prepared_manifest["commands"]]
     initial_poses = {p["scanner"]: InitialPose(p["row_number"],p["scanner"],p["x_m"],p["y_m"],p["heading_deg"],.3,10)
@@ -127,7 +130,7 @@ def validate_script(
     issues.extend(reserved_issues)
 
     issues.extend(check_vocabulary(rows, policy))
-    issues.extend(check_command_arguments(rows, policy))
+    issues.extend(check_command_arguments(rows, policy, site_id=association_site_id))
     ap_scanners = {
         str(item.get("scanner", "")).strip()
         for item in (ap_roster.get("aps", []) or [])
@@ -173,7 +176,10 @@ def validate_script(
 
     if prepared_manifest is not None:
         report["validated_commands"] = [dict(row_number=r.row_number,scanner=r.scanner,t_offset_sec=r.t_offset_sec,
-                                             category=r.category,action=r.action,args=r.args) for r in rows]
+                                             category=r.category,action=r.action,
+                                             args=normalize_operator_args(r.scanner, r.action, r.args, policy, site_id=association_site_id)
+                                             if ok and r.action == "sta.ap.associate" else r.args)
+                                        for r in rows]
     report["resolved_launch_constant_count"] = resolved_constant_count
     report["normalized_script_path"] = str(normalized_script_csv or "")
     report["csv_rewritten"] = False

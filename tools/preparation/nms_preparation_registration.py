@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 
-def validate(raw, poses_raw, root, site_id):
+def validate(raw, poses_raw, root, site_id, *, association_site_id=None):
     from sitemap.CommonCheckers.checker.registration_csv import parse_registration_csv
     from tools.preparation.nms_preparation_policy import apply_policy, mobility_positions
     manifest=apply_policy(parse_registration_csv(raw,poses_raw))
@@ -32,7 +32,8 @@ def validate(raw, poses_raw, root, site_id):
         script=Path(folder)/"CommandSheet.csv";script.write_bytes(raw)
         poses=Path(folder)/"InitialPoses.csv"
         report=validate_script(script_csv=script,initial_poses_csv=poses,
-                               common_dir=common,site_dir=root/"sitemap"/site_id,prepared_manifest=manifest)
+                               common_dir=common,site_dir=root/"sitemap"/site_id,prepared_manifest=manifest,
+                               association_site_id=association_site_id)
     if not report["ok"]:raise HTTPException(422,{"error":"public_validation_failed","public_validation":report})
     manifest["commands"]=report.pop("validated_commands")
     return manifest,report
@@ -125,7 +126,11 @@ async def register(csv_file,initial_poses_file,session_id,*,
         raise HTTPException(400,"Initial positions upload must be a CSV")
     raw=await csv_file.read();poses_raw=await initial_poses_file.read() if initial_poses_file else None
     root=Path(m4Commands.__file__).resolve().parent
-    try:manifest,validation=await asyncio.to_thread(validate,raw,poses_raw,root,m4Commands._nms_lab_id())
+    try:
+        manifest, validation = await asyncio.to_thread(
+            validate, raw, poses_raw, root, m4Commands._nms_lab_id(),
+            association_site_id=config.NMS_LAN_SITE,
+        )
     except CsvFormatError as e:raise HTTPException(422,e.as_dict()) from e
     except ValueError as e:raise HTTPException(422,str(e)) from e
     names=sorted({c["scanner"] for c in manifest["commands"]}|{p["scanner"] for p in manifest["initial_positions"]})

@@ -55,6 +55,16 @@ class FakeRedis(fakeredis.FakeRedis):
    scanner=key.removeprefix('cmd:')
    req=json.loads(fields['args_json'])['request_id']
    super().xadd('ack:'+scanner,dict(cmd_id=xid,status='ok',detail=json.dumps(dict(schema='static_health_v1',request_id=req,status='PASS'))))
+  if fields.get('action') == 'health.check.ax210_profiles':
+   scanner = key.removeprefix('cmd:')
+   args = json.loads(fields['args_json'])
+   detail = dict(schema='ax210_profile_health_v1', request_id=args['request_id'],
+                 status='PASS', profile_uuids=args['profile_uuids'])
+   status = 'ok'
+   if getattr(self, 'reject_ax210_profile', False):
+    status = 'error'
+    detail.update(status='FAIL', reason='profile must be bound to the AX210 interface')
+   super().xadd('ack:'+scanner, dict(cmd_id=xid, status=status, detail=json.dumps(detail)))
   return xid
 
 class Checks(unittest.TestCase):
@@ -116,6 +126,22 @@ class Checks(unittest.TestCase):
  def test_health_mixed_checks_only_mobile_robot(self):
   result=self.health([A,E]);self.assertEqual(result[A],'static PASS')
   self.assertEqual(self.r.xlen('cmd:'+A),1);self.assertEqual(self.r.xlen('cmd:'+E),0)
+ def test_stationary_robot_requires_requested_ax210_profile(self):
+  profile = '03f94f7b-ea71-4266-8eb3-0fc75a1118f9'
+  result = self.health([E], ax210_profiles={E: {profile}})
+  self.assertIn('AX210 profile PASS', result[E])
+  (_, row), = self.r.xrange('cmd:'+E)
+  self.assertEqual(row['action'], 'health.check.ax210_profiles')
+  self.assertEqual(json.loads(row['args_json'])['profile_uuids'], [profile])
+
+ def test_failed_ax210_binding_blocks_preparation(self):
+  self.r.reject_ax210_profile = True
+  with self.assertRaises(HTTPException) as raised:
+   self.health([E], ax210_profiles={E: {'03f94f7b-ea71-4266-8eb3-0fc75a1118f9'}})
+  self.assertIn(E, raised.exception.detail)
+  self.assertIn('profile must be bound', raised.exception.detail)
+  self.assertEqual(self.r.xlen('cmd:'+E), 0)
+
  def test_offline_robot_still_fails(self):
   self.r.hset('meta:'+E,'last_seen','2026-11-29-07:58:00')
   with self.assertRaises(HTTPException):self.health([E])
