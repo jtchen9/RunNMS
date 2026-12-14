@@ -2,6 +2,8 @@ from typing import Optional, List, Dict, Any, Union
 from datetime import timedelta
 from pathlib import Path
 import json
+import logging
+from functools import lru_cache
 import re
 import csv
 import io
@@ -1713,19 +1715,6 @@ def _collect_due_commands_registered(scanner: str, limit: int, server_now_str: s
 
         f2 = dict(fields)
         f2["cmd_id"] = xid
-        if fields.get("scan_refresh_row"):
-            from tools.preparation.nms_preparation_gate import active
-            doc = active()
-            if not doc or doc["snapshot"]["registration_uid"] != fields.get("registration_uid"):
-                continue
-            job = doc["runtime"].get("channel_refreshes", {}).get(fields["scan_refresh_row"], {})
-            if "checked_at" not in job:
-                continue
-            if "error" in job:
-                f2["scan_refresh_error"] = job["error"]
-            else:
-                frequencies = sorted({f for radios in job["channels"].values() for f in radios.values()})
-                f2["scan_channels_mhz"] = json.dumps(frequencies)
 
         try:
             f2["execute_at"] = utility.parse_local_dt(f2.get("execute_at", "")).strftime(config.TIME_FMT)
@@ -1912,6 +1901,58 @@ def _replace_existing_experiment_if_requested(
     }
 
 
+@lru_cache(maxsize=None)
+def _local_scan_aps(site):
+    policy = Path(__file__).resolve().parent / "sitemap/CommonCheckers/config/script_policy.json"
+    return set(json.loads(policy.read_text(encoding="utf-8-sig"))["sta_association_sites"][site]["aps"])
+
+
+def _radio_primary(radio):
+    band = radio.get("band")
+    freq = radio.get("freq_mhz")
+    # Older AP agents only report the band and iw operating channel.
+    channel = radio.get("channel")
+    if freq is None and type(channel) is int and channel > 0:
+        if band == "2.4g":
+            freq = 2484 if channel == 14 else 2407 + 5 * channel
+        elif band == "5g":
+            freq = 5000 + 5 * channel
+        elif band == "6g":
+            freq = 5950 + 5 * channel
+    if type(freq) is int and (
+            (band == "2.4g" and (freq in range(2412, 2473, 5) or freq == 2484))
+            or (band == "5g" and freq in range(5005, 5925, 5))
+            or (band == "6g" and freq in range(5955, 7116, 20))):
+        return freq
+
+
+def _scan_channels(stamp):
+    """Return MHz -> remaining lifetime, without refreshing stale AP data."""
+    local = _local_scan_aps(config.NMS_LAN_SITE)
+    now = utility.parse_local_dt(stamp)
+    names = list(config.r.smembers(config.KEY_REGISTRY))
+    pipe = config.r.pipeline(transaction=False)
+    for name in names:
+        pipe.hmget(config.key_scanner_meta(name), "ap_alias", "last_ap_poll", "interfaces_json")
+    result = {}
+    for name, (alias, last, raw) in zip(names, pipe.execute()):
+        if (alias or name).upper() not in local or not last or not raw:
+            continue
+        try:
+            age = (now - utility.parse_local_dt(last)).total_seconds()
+            radios = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        if not 0 <= age < config.AP_STALE_TIMEOUT_SEC or not isinstance(radios, list):
+            continue
+        for radio in radios:
+            freq = _radio_primary(radio) if isinstance(radio, dict) else None
+            if freq:
+                key = str(freq)
+                result[key] = max(result.get(key, 0), config.AP_STALE_TIMEOUT_SEC - int(age))
+    return result
+
+
 @router.post("/cmd/poll/{scanner}", tags=["4 Commands (Polling)"])
 def cmd_poll(
     scanner: str,
@@ -2064,6 +2105,12 @@ def cmd_poll(
     from m7TrafficRemote import ingest_records
     traffic_ack_ids, traffic_rejections = ingest_records(scanner, req.traffic_records)
     collected = _collect_due_commands(scanner=scanner, limit=limit, server_now_str=server_now_str)
+    try:
+        scan_channels = _scan_channels(server_now_str)
+    except Exception:
+        # Channel selection must never interrupt command delivery.
+        logging.getLogger(__name__).exception("Unable to read AP channels")
+        scan_channels = {}
     # Completion runs independently of robot polling. Keep response compatibility.
     experiment_finalize_result = {"status": "background_task"}
 
@@ -2075,6 +2122,7 @@ def cmd_poll(
         "returned": len(collected["commands"]),
         "skipped": collected["skipped"],
         "commands": collected["commands"],
+        "scan_channels_ttl_sec": scan_channels,
         "mobility_report_process_result": mobility_report_process_result,
         "experiment_finalize_result": experiment_finalize_result,
         "traffic_ack_ids": traffic_ack_ids,

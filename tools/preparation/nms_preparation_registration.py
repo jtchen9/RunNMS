@@ -47,60 +47,20 @@ def planned_poses_csv(manifest):
     return f.getvalue().encode("utf-8")
 
 
-def _controller_5ghz_primary(config, utility):
-    """Read the live AP1 interface snapshot produced by the AP's iw poll."""
-    candidates = []
-    for scanner in config.r.smembers(config.KEY_REGISTRY):
-        meta = config.r.hgetall(config.key_scanner_meta(scanner))
-        if (meta.get("ap_alias") or scanner).upper() != "AP1":
-            continue
-        last_poll = meta.get("last_ap_poll")
-        if not last_poll:
-            continue
-        age = (utility.parse_local_dt(utility.local_ts()) - utility.parse_local_dt(last_poll)).total_seconds()
-        if not 0 <= age <= 30:
-            continue
-        for radio in json.loads(meta.get("interfaces_json") or "[]"):
-            if radio.get("band") != "5g":
-                continue
-            channel = radio.get("channel")
-            if type(channel) is int and 1 <= channel <= 184:
-                freq = radio.get("freq_mhz") or 5000 + 5 * channel
-                if freq == 5000 + 5 * channel:
-                    candidates.append(freq)
-    if len(set(candidates)) != 1:
-        raise ValueError("Need a fresh, unambiguous AP1 5 GHz channel before releasing the survey")
-    return candidates[0]
-
-
 def compile_operations(manifest,start,identity):
     """Same three queue formats as existing enqueue helpers, compiled without writes."""
     import config,utility,m4Commands
     from tools.preparation.nms_preparation_policy import check_policy_unchanged
     check_policy_unchanged(manifest)
     from datetime import timedelta
-    scan_primary = None
-    commands = sorted(manifest["commands"], key=lambda c: (c["t_offset_sec"], c["row_number"]))
-    refresh = None
-    if (identity["lab_id"].lower() == "demoroom"
-            and next((c["action"] for c in commands if c["action"] in
-                      ("scan.start", "scan.channel.refresh")), None) == "scan.start"):
-        scan_primary = _controller_5ghz_primary(config, utility)
     ops=[]
-    for c in commands:
-        if c["action"] == "scan.channel.refresh":
-            refresh = str(c["row_number"])
-            continue
+    for c in sorted(manifest["commands"],key=lambda x:(x["t_offset_sec"],x["row_number"])):
         scanner,category,action=c["scanner"],c["category"].lower(),c["action"]
         args=dict(m4Commands._resolve_operator_args(scanner,action,m4Commands._resolve_ap_sta_alias(action,c["args"])))
         args["_experiment"]={k:identity[k] for k in ("lab_id","experiment_id","session_id","registration_uid")}
         meta={k:identity[k] for k in ("lab_id","experiment_id","session_id","registration_uid")}
         fields=dict(meta,execute_at=(start+timedelta(seconds=c["t_offset_sec"])).strftime(config.TIME_FMT),
                     created_at=utility.local_ts(),action=action,args_json=json.dumps(args,ensure_ascii=False))
-        if action == "scan.start" and refresh is not None:
-            fields["scan_refresh_row"] = refresh
-        elif action == "scan.start" and scan_primary is not None:
-            fields["scan_5ghz_primary_mhz"] = str(scan_primary)
         if category=="mobility":
             fields.update(scanner=scanner,source="script_or_csv")
             key=config.KEY_MOBILITY_CMD_STREAM
@@ -141,7 +101,7 @@ async def register(csv_file,initial_poses_file,session_id,*,
         )
     except CsvFormatError as e:raise HTTPException(422,e.as_dict()) from e
     except ValueError as e:raise HTTPException(422,str(e)) from e
-    names=sorted({c["scanner"] for c in manifest["commands"] if c["action"] != "scan.channel.refresh"}|{p["scanner"] for p in manifest["initial_positions"]})
+    names=sorted({c["scanner"] for c in manifest["commands"]}|{p["scanner"] for p in manifest["initial_positions"]})
     for name in names:m4Commands.m1Registry.require_whitelisted(name)
     from tools.battery.nms_battery_api import registration_inputs, initialize_registration
     battery_robots=sorted({p["scanner"] for p in manifest["initial_positions"]})

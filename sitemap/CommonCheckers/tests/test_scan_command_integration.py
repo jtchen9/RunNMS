@@ -76,18 +76,6 @@ class ScanCommandIntegrationTests(unittest.TestCase):
                 validate_script(script_csv=script_path, common_dir=COMMON_DIR, site_dir=SITE_DIR)
             self.assertEqual(error.exception.code, "MISSING_INITIAL_ROBOTS")
 
-    def test_refresh_uses_lan_site_and_no_robot_roster_entry(self):
-        with tempfile.TemporaryDirectory() as folder:
-            script = Path(folder) / "survey.csv"
-            script.write_text(
-                "scanner,t_offset_sec,category,action,args_json,reentry_robot,reentry_xy,,initial_robot,initial_xy\n"
-                'NMS,0,scan,scan.channel.refresh,"{""aps"":[""AP2""]}",,,,twin-scout-foxtrot,\n'
-                'twin-scout-foxtrot,30,scan,scan.start,{},,,,,\n', encoding="utf-8")
-            for site in ("SharedOffice", "DemoRoom"):
-                report = validate_script(script_csv=script, common_dir=COMMON_DIR,
-                                         site_dir=SITE_DIR, association_site_id=site)
-                self.assertEqual(report["ok"], site == "SharedOffice", report["issues"])
-
     def test_checker_runner_rejects_unknown_scan_action(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)

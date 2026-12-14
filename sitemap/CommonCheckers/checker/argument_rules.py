@@ -59,24 +59,6 @@ def check_command_arguments(
     """
     issues: List[Dict[str, Any]] = []
 
-    offsets = set()
-    local_aps = policy.get("sta_association_sites", {}).get(site_id, {}).get("aps", [])
-    for row in rows:
-        if row.action != "scan.channel.refresh":
-            continue
-        aps = row.args.get("aps") if isinstance(row.args, dict) else None
-        if (row.scanner != "NMS" or not isinstance(aps, list) or not aps
-                or any(ap not in local_aps for ap in aps) or len(set(aps)) != len(aps)
-                or row.t_offset_sec in offsets):
-            issues.append(_row_issue(row, code="INVALID_CHANNEL_REFRESH",
-                message=f"Use one NMS refresh per offset with distinct APs from {local_aps}.",
-                suggestion='For SharedOffice use NMS and {"aps":["AP2"]}.'))
-        offsets.add(row.t_offset_sec)
-    for row in rows:
-        if row.action == "scan.start" and row.t_offset_sec in offsets:
-            issues.append(_row_issue(row, code="CHANNEL_REFRESH_TIMING",
-                message="Refresh and scan.start cannot share the same offset.",
-                suggestion="Schedule refresh before scan.start."))
     allowed_by_category = policy.get("allowed_actions_by_category", {}) or {}
     rules_by_category = policy.get("argument_rules_by_category", {}) or {}
 

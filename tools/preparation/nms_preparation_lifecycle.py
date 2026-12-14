@@ -171,7 +171,6 @@ class Lifecycle(Store):
                 if active!=uid:return
                 d=json.loads(p.get(self.key(uid)))
                 if d["runtime"]["owner"]!=owner:raise Conflict("Stale worker")
-                d["runtime"].pop("channel_refreshes", None)
                 d["locally_closed"]=True;d["runtime"]["phase"]="closed";d["state_queue"]=[]
                 self.expiry(p, d)
                 p.multi();self.write_record(p, uid, d);p.delete(self.active_key)
@@ -232,11 +231,6 @@ class Lifecycle(Store):
                 rt.update(released=True,phase="scheduled",active_robot=None)
                 fields=dict(rt["registry_fields"],state="registered",start_at=snap["start_at"],end_at=snap["end_at"])
                 rt["registry_fields"]=fields
-                rt["channel_refreshes"] = {
-                    str(c["row_number"]): dict(aps=c["args"]["aps"],
-                        due=(start + timedelta(seconds=c["t_offset_sec"])).strftime(FMT))
-                    for c in rt["manifest"]["commands"] if c.get("action") == "scan.channel.refresh"
-                }
                 rt["manifest"].pop("commands", None)
                 rt["health"] = {}
                 deadline = self.expiry(p, d)

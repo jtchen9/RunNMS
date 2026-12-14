@@ -254,7 +254,6 @@
       "mobility.out2in"
     ],
     "scan": [
-      "scan.channel.refresh",
       "scan.start",
       "scan.stop",
       "scan.once"
@@ -340,7 +339,6 @@
       }
     },
     "scan": {
-      "scan.channel.refresh": {"allowed_keys": ["aps"], "required_keys": ["aps"], "numeric_ranges": {}},
       "scan.start": {
         "allowed_keys": [],
         "required_keys": [],
@@ -527,13 +525,11 @@
     }
   },
   "allowed_scan_actions": [
-    "scan.channel.refresh",
     "scan.start",
     "scan.stop",
     "scan.once"
   ],
   "nonmoving_scan_actions": [
-    "scan.channel.refresh",
     "scan.start",
     "scan.stop",
     "scan.once"
