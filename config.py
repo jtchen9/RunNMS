@@ -29,8 +29,8 @@ except KeyError:
 # Edit each site's x/y here. None means unknown (no fabricated map position).
 NMS_LOCATIONS = {
     "DemoRoom": {"mode": "fixed", "x": 5.9, "y": 2.8, "z": None},
-    "SharedOffice": {"mode": "fixed", "x": None, "y": None, "z": None},
-    "TinyHome": {"mode": "fixed", "x": None, "y": None, "z": None},
+    "SharedOffice": {"mode": "fixed", "x": 5.0, "y": 10.0, "z": None},
+    "TinyHome": {"mode": "fixed", "x": 2.5, "y": 5.0, "z": None},
 }
 # NMS_NAME is the reported identity (NMS_ID is assigned from it below).
 # Keep coordinates consistent with that identity during transitional routing.
@@ -44,8 +44,8 @@ NMS_LOCATION = dict(NMS_LOCATIONS[NMS_NAME])
 # with incomplete certificate chain.
 # MUST set WEB_VERIFY_TLS = True before production deployment.
 # ======================
-# WEB_BASE: str = "http://localhost:80"
-WEB_BASE: str = "https://6g-private.com:80"
+WEB_BASE: str = "http://localhost:80"
+# WEB_BASE: str = "https://6g-private.com:80"
 WEB_VERIFY_TLS = False
 
 REDIS_URL: str = "redis://localhost:6379/0"
