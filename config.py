@@ -7,8 +7,8 @@ import socket
 # Keep routing reports to DemoRoom until the other dashboards are ready.
 NMS_NORTHBOUND_BY_HOSTNAME = {
     "jt-lab": "DemoRoom",
-    "jt-home": "DemoRoom",
-    "jt-office": "DemoRoom",
+    "jt-home": "TinyHome",
+    "jt-office": "SharedOffice",
 }
 NMS_LAN_BY_HOSTNAME = {
     "jt-lab": "DemoRoom",

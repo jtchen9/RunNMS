@@ -3,7 +3,6 @@ from datetime import timedelta
 from pathlib import Path
 import json
 import logging
-from functools import lru_cache
 import re
 import csv
 import io
@@ -1903,12 +1902,6 @@ def _replace_existing_experiment_if_requested(
     }
 
 
-@lru_cache(maxsize=None)
-def _local_scan_aps(site):
-    policy = Path(__file__).resolve().parent / "sitemap/CommonCheckers/config/script_policy.json"
-    return set(json.loads(policy.read_text(encoding="utf-8-sig"))["sta_association_sites"][site]["aps"])
-
-
 def _radio_primary(radio):
     band = radio.get("band")
     freq = radio.get("freq_mhz")
@@ -1930,15 +1923,15 @@ def _radio_primary(radio):
 
 def _scan_channels(stamp):
     """Return MHz -> remaining lifetime, without refreshing stale AP data."""
-    local = _local_scan_aps(config.NMS_LAN_SITE)
+    # This registry belongs to this NMS's LAN. APs have no fixed site membership.
     now = utility.parse_local_dt(stamp)
     names = list(config.r.smembers(config.KEY_REGISTRY))
     pipe = config.r.pipeline(transaction=False)
     for name in names:
-        pipe.hmget(config.key_scanner_meta(name), "ap_alias", "last_ap_poll", "interfaces_json")
+        pipe.hmget(config.key_scanner_meta(name), "device_type", "last_ap_poll", "interfaces_json")
     result = {}
-    for name, (alias, last, raw) in zip(names, pipe.execute()):
-        if (alias or name).upper() not in local or not last or not raw:
+    for name, (kind, last, raw) in zip(names, pipe.execute()):
+        if (kind or "").lower() != "ap" or not last or not raw:
             continue
         try:
             age = (now - utility.parse_local_dt(last)).total_seconds()
