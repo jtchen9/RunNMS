@@ -950,7 +950,11 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
             ap_state = _freshness_state(last_seen, config.AP_STALE_TIMEOUT_SEC)
 
             ap_alias = (meta.get("ap_alias") or "").strip()
-            ap_location = _load_ap_location_from_meta(meta)
+            # Old metadata may belong to another site. Keep offline residents'
+            # locations, but do not publish nonresident coordinates on this map.
+            ap_location = _load_ap_location_from_meta(
+                meta if config.is_site_resident(rid) else {}
+            )
             
             ap_states.append({
                 "ap_id": ap_alias or rid,
@@ -1303,6 +1307,8 @@ def _load_ap_location_from_meta(meta: Dict[str, Any]) -> Dict[str, Any]:
 
 def _reported_robot_location(scanner: str, meta: Dict[str, Any]) -> Dict[str, Any]:
     """Fixed metadata is presentation-only at sites without mobility."""
+    if not config.is_site_resident(scanner):
+        return {"mode": "unknown", "x": None, "y": None, "heading_deg": None}
     if not config.site_location_required():
         import math
 
@@ -1311,7 +1317,13 @@ def _reported_robot_location(scanner: str, meta: Dict[str, Any]) -> Dict[str, An
             x, y = float(loc["x"]), float(loc["y"])
             if not math.isfinite(x) or not math.isfinite(y):
                 raise ValueError("non-finite location")
-            return {"mode": "fixed", "x": x, "y": y, "heading_deg": None}
+            # A missing/invalid heading must not hide an otherwise valid position.
+            try:
+                heading = float(loc["heading_deg"])
+                heading = heading % 360 if math.isfinite(heading) else None
+            except (KeyError, TypeError, ValueError, OverflowError):
+                heading = None
+            return {"mode": "fixed", "x": x, "y": y, "heading_deg": heading}
         except (KeyError, TypeError, ValueError, OverflowError):
             return {"mode": "unknown", "x": None, "y": None, "heading_deg": None}
 

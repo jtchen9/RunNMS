@@ -24,6 +24,31 @@ except KeyError:
     raise RuntimeError(
         f"Unknown NMS hostname {hostname!r}; check the hostname mappings in config.py"
     ) from None
+# Physical residents, independent of online status and registration permission.
+# When moving a device, edit both sites and update/restart the affected NMSs.
+SITE_RESIDENTS = {
+    "DemoRoom": {
+        "aps": ("AP1", "AP4", "AP5", "AP6"),
+        "robots": ("twin-scout-alpha", "twin-scout-bravo", "twin-scout-charlie",
+                   "twin-scout-delta", "twin-scout-echo"),
+    },
+    "SharedOffice": {
+        "aps": ("AP2",),
+        "robots": ("twin-scout-foxtrot",),
+    },
+    "TinyHome": {
+        "aps": ("AP3",),
+        "robots": ("twin-scout-golf", "twin-scout-hotel",
+                   "twin-scout-india", "twin-scout-julia"),
+    },
+}
+
+
+def is_site_resident(scanner: str) -> bool:
+    residents = SITE_RESIDENTS[NMS_LAN_SITE]
+    return scanner in residents["aps"] or scanner in residents["robots"]
+
+
 # Location requirements belong to the physical site, not to a robot or the
 # northbound dashboard name. Robot whitelist flags cannot override this policy.
 SITE_LOCATION_REQUIRED = {
