@@ -26,8 +26,7 @@ def _association_args(args, policy, site_id):
         site = sites.get(site_id)
         if not site:
             raise ValueError(f"no AX210 association profile configured for site {site_id!r}")
-        if ap not in site["aps"]:
-            raise ValueError(f"{ap} is not configured for site {site_id}")
+        # AP identity is shared across sites; only the Wi-Fi profile is local.
         bssid = identity_table(policy)["aps"].get(ap, {}).get("fronthaul", {}).get(band)
         if bssid is None:
             raise ValueError(f"no fronthaul BSSID configured for {ap}/{band}")

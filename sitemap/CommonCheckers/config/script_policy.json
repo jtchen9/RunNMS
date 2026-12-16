@@ -1,16 +1,13 @@
 {
   "sta_association_sites": {
     "DemoRoom": {
-      "aps": ["AP1", "AP4", "AP5", "AP6"],
-      "profile_uuid": "03f94f7b-ea71-4266-8eb3-0fc75a1118f9"
+        "profile_uuid": "03f94f7b-ea71-4266-8eb3-0fc75a1118f9"
     },
     "TinyHome": {
-      "aps": ["AP3"],
-      "profile_uuid": "06360885-b631-4884-bf97-5e35ca0eb0f3"
+        "profile_uuid": "06360885-b631-4884-bf97-5e35ca0eb0f3"
     },
     "SharedOffice": {
-      "aps": ["AP2"],
-      "profile_uuid": "819b4c20-1bc6-46de-9f5d-aa8c78a50040"
+        "profile_uuid": "819b4c20-1bc6-46de-9f5d-aa8c78a50040"
     }
   },
   "device_identity": {

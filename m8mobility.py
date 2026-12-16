@@ -222,6 +222,8 @@ def manual_resume(scanner: str) -> Dict[str, Any]:
     - does not restart experiment
     - mobility.report.location is required before normal state-machine movement
     """
+    if not config.site_location_required():
+        return {"status": "blocked", "detail": f"Mobility is not enabled at site {config.NMS_LAN_SITE}"}
     _cancel_runtime_timers(scanner)
     queue_cleanup = _clear_command_queues_for_scanner(scanner)
 
@@ -300,6 +302,8 @@ def registration_blocks_commands(scanner: str) -> bool:
 
 @preparation_serialized
 def on_command_issued(scanner: str, action: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if not config.site_location_required():
+        return {"status": "blocked", "detail": f"Mobility is not enabled at site {config.NMS_LAN_SITE}"}
     lock = registration_command_lock(scanner)
     if not lock.acquire(blocking=False):
         return {"status": "blocked", "detail": "robot registration/delivery in progress"}

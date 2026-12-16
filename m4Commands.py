@@ -840,6 +840,8 @@ def _cmd_enqueue_core(scanner: str, cmd: "Cmd") -> Dict[str, Any]:
 
     category_n = (cmd.category or "").strip().lower()
     action_n = (cmd.action or "").strip()
+    if (category_n == "mobility" or action_n.startswith("mobility.")) and not config.site_location_required():
+        raise HTTPException(status_code=409, detail=f"Mobility is not enabled at site {config.NMS_LAN_SITE}")
     args_obj = json.loads(args_json)
     resolved_args = _resolve_operator_args(scanner, action_n, _resolve_ap_sta_alias(action_n, args_obj))
     if resolved_args is not args_obj:
