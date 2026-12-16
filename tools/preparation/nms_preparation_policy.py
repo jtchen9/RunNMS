@@ -1,11 +1,11 @@
-"""Whitelist-owned preparation policy; CSV contents cannot waive mobility."""
+"""Site-owned preparation policy; robot metadata and CSV cannot waive location."""
 import math
 
 
 def pose_required(scanner):
-    import m1Registry
-    meta = m1Registry.whitelist_meta_get(scanner)
-    return m1Registry._bool_from_meta(meta, "mobility_pose_required_on_register", True)
+    # Keep the scanner argument for existing readiness/preparation callers.
+    import config
+    return config.site_location_required()
 
 
 def mobility_positions(manifest):
@@ -26,10 +26,10 @@ def apply_policy(manifest):
         policy[name] = required
         p["pose_required"] = required
         if required and any(p.get(k) is None or not math.isfinite(p[k]) for k in ("x_m", "y_m")):
-            raise ValueError(f"{name}: column J requires (x, y); whitelist requires mobility preparation")
+            raise ValueError(f"{name}: column J requires (x, y); site {config.NMS_LAN_SITE} requires mobility preparation")
     for c in manifest["commands"]:
         if (c["category"].lower() == "mobility" or c["action"].startswith("mobility.")) and not policy.get(c["scanner"], True):
-            raise ValueError(f"Row {c['row_number']}: mobility commands are not allowed for {c['scanner']} when mobility_pose_required_on_register=false")
+            raise ValueError(f"Row {c['row_number']}: mobility commands are not allowed for {c['scanner']} at site {config.NMS_LAN_SITE}, where location is not required")
     # AP identity comes from NMS registration, not a DemoRoom-only roster file.
     aps = {c["scanner"] for c in manifest["commands"] if c["category"].lower() in {"ap", "ap_meta"}}
     for name in aps:
@@ -43,4 +43,4 @@ def check_policy_unchanged(manifest):
     # Fail the attempt instead of silently switching preparation requirements.
     for p in manifest["initial_positions"]:
         if "pose_required" in p and pose_required(p["scanner"]) != p["pose_required"]:
-            raise ValueError("Whitelist preparation policy changed for " + p["scanner"] + "; delete and register the experiment again")
+            raise ValueError("Site preparation policy changed for " + p["scanner"] + "; delete and register the experiment again")

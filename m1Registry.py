@@ -200,13 +200,13 @@ def _process_registration_mobility(scanner: str, wmeta: Dict[str, Any], req: Reg
 
     AP/non-mobile devices do not call this.
 
-    Robot policy:
-    - mobility_pose_required_on_register=true:
+    Site policy (shared with experiment preparation):
+    - location required:
         tag report must solve to valid free-space pose, then S0_IDLE.
-    - mobility_pose_required_on_register=false:
+    - location not required:
         registration can succeed without pose; keep S7_STOPPED/mobility_ready=false.
     """
-    pose_required = _bool_from_meta(wmeta, "mobility_pose_required_on_register", True)
+    pose_required = config.site_location_required()
     loc_result = req.mobility_report_at_registration
 
     if not pose_required:

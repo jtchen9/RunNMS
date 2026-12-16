@@ -24,6 +24,20 @@ except KeyError:
     raise RuntimeError(
         f"Unknown NMS hostname {hostname!r}; check the hostname mappings in config.py"
     ) from None
+# Location requirements belong to the physical site, not to a robot or the
+# northbound dashboard name. Robot whitelist flags cannot override this policy.
+SITE_LOCATION_REQUIRED = {
+    "DemoRoom": True,
+    "TinyHome": False,
+    "SharedOffice": False,
+}
+
+
+def site_location_required() -> bool:
+    # Explicit lookup: an unconfigured site must not silently waive location.
+    return SITE_LOCATION_REQUIRED[NMS_LAN_SITE]
+
+
 # Single source for NMS locations in all sites, sent in each 10-second report.
 # Metres: origin at the site's lower-left corner; +x right, +y upward.
 # Edit each site's x/y here. None means unknown (no fabricated map position).
