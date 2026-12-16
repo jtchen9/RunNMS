@@ -991,22 +991,7 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
             if state == "s7stopped" and updated_at:
                 mobility_stops.append((rid, updated_at, reason or "-"))
 
-            true_loc = _load_true_location(rid)
-
-            if true_loc.get("location_ok"):
-                robot_location = {
-                    "mode": "estimated",
-                    "x": float(true_loc.get("x_m", 0.0)),
-                    "y": float(true_loc.get("y_m", 0.0)),
-                    "heading_deg": float(true_loc.get("heading_deg", 0.0)),
-                }
-            else:
-                robot_location = {
-                    "mode": "unknown",
-                    "x": None,
-                    "y": None,
-                    "heading_deg": None,
-                }
+            robot_location = _reported_robot_location(rid, meta)
 
             robot_states.append({
                 "robot_id": rid,
@@ -1315,6 +1300,40 @@ def _load_ap_location_from_meta(meta: Dict[str, Any]) -> Dict[str, Any]:
             "updated_at": "",
         }
     
+
+def _reported_robot_location(scanner: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+    """Fixed metadata is presentation-only at sites without mobility."""
+    if not config.site_location_required():
+        import math
+
+        loc = _json_dict_or_empty(meta.get("location_json", ""))
+        try:
+            x, y = float(loc["x"]), float(loc["y"])
+            if not math.isfinite(x) or not math.isfinite(y):
+                raise ValueError("non-finite location")
+            return {"mode": "fixed", "x": x, "y": y, "heading_deg": None}
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return {"mode": "unknown", "x": None, "y": None, "heading_deg": None}
+
+    true_loc = _load_true_location(scanner)
+
+    if true_loc.get("location_ok"):
+        robot_location = {
+            "mode": "estimated",
+            "x": float(true_loc.get("x_m", 0.0)),
+            "y": float(true_loc.get("y_m", 0.0)),
+            "heading_deg": float(true_loc.get("heading_deg", 0.0)),
+        }
+    else:
+        robot_location = {
+            "mode": "unknown",
+            "x": None,
+            "y": None,
+            "heading_deg": None,
+        }
+
+    return robot_location
+
 
 def _load_true_location(scanner: str) -> Dict[str, Any]:
     try:
