@@ -8,7 +8,7 @@ import socket
 NMS_NORTHBOUND_BY_HOSTNAME = {
     "jt-lab": "DemoRoom",
     "jt-home": "DemoRoom",
-    "jt-office": "DemoRoom",
+    "jt-office": "TDemoRoom",
 }
 NMS_LAN_BY_HOSTNAME = {
     "jt-lab": "DemoRoom",
@@ -29,8 +29,8 @@ except KeyError:
 # Edit each site's x/y here. None means unknown (no fabricated map position).
 NMS_LOCATIONS = {
     "DemoRoom": {"mode": "fixed", "x": 5.9, "y": 2.8, "z": None},
-    "SharedOffice": {"mode": "fixed", "x": 5.0, "y": 10.0, "z": None},
-    "TinyHome": {"mode": "fixed", "x": 2.5, "y": 5.0, "z": None},
+    # "SharedOffice": {"mode": "fixed", "x": 9.4, "y": 5.5, "z": None},
+    # "TinyHome": {"mode": "fixed", "x": 1.37, "y": 17.3, "z": None},
 }
 # NMS_NAME is the reported identity (NMS_ID is assigned from it below).
 # Keep coordinates consistent with that identity during transitional routing.
