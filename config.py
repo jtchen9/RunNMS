@@ -24,8 +24,17 @@ except KeyError:
     raise RuntimeError(
         f"Unknown NMS hostname {hostname!r}; check the hostname mappings in config.py"
     ) from None
-# Fixed NMS coordinates in metres in the site map frame; None means unknown.
-NMS_LOCATION = {"mode": "fixed", "x": 5.9, "y": 2.8, "z": None}
+# Single source for NMS locations in all sites, sent in each 10-second report.
+# Metres: origin at the site's lower-left corner; +x right, +y upward.
+# Edit each site's x/y here. None means unknown (no fabricated map position).
+NMS_LOCATIONS = {
+    "DemoRoom": {"mode": "fixed", "x": 5.9, "y": 2.8, "z": None},
+    "SharedOffice": {"mode": "fixed", "x": None, "y": None, "z": None},
+    "TinyHome": {"mode": "fixed", "x": None, "y": None, "z": None},
+}
+# NMS_NAME is the reported identity (NMS_ID is assigned from it below).
+# Keep coordinates consistent with that identity during transitional routing.
+NMS_LOCATION = dict(NMS_LOCATIONS[NMS_NAME])
 
 # ======================
 # Constants / Config  (NO getenv; lab-only hardcoded)
