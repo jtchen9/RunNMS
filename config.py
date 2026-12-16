@@ -262,9 +262,9 @@ TRAFFIC_EVENT_TEMP_MAXLEN: int = 5000
 # -------------------
 # 8) Mobility
 # -------------------
-# Mobility needs a complete site map and safety policy before using NMS_LAN_SITE.
-MOBILITY_SITE_NAME = "DemoRoom"
-MOBILITY_SITEMAP_ROOT = Path(r".\sitemap")
+# Assets belong to the physical site, independently of northbound routing.
+MOBILITY_SITE_NAME = NMS_LAN_SITE
+MOBILITY_SITEMAP_ROOT = Path(__file__).resolve().parent / "sitemap"
 
 def _resolve_mobility_site_name(site_name: str | None = None) -> str:
     return str(site_name or MOBILITY_SITE_NAME or NMS_NAME)
@@ -295,10 +295,17 @@ def _load_json_policy(path: Path) -> dict:
         return json.load(f)
 
 def load_mobility_macro_policy(site_name: str | None = None) -> dict:
+    require_mobility_site(site_name)
     return _load_json_policy(mobility_macro_policy_path(site_name))
 
 def load_mobility_safety_policy(site_name: str | None = None) -> dict:
+    require_mobility_site(site_name)
     return _load_json_policy(mobility_safety_policy_path(site_name))
+
+def require_mobility_site(site_name: str | None = None) -> None:
+    site = _resolve_mobility_site_name(site_name)
+    if not SITE_LOCATION_REQUIRED[site]:
+        raise RuntimeError(f"Mobility is not enabled at site {site}")
 
 def mobility_bump_crossing_macros(site_name: str | None = None) -> dict:
     return dict(load_mobility_macro_policy(site_name).get("macros", {}) or {})
@@ -322,7 +329,10 @@ MOBILITY_GRID_RESOLUTION_M = 0.1
 # Keep this public constant name for existing runtime modules. The value is now
 # loaded from the same site policy JSON that CommonCheckers uses, so callers do
 # not need to change their interface while avoiding duplicate definitions.
-MOBILITY_ROBOT_RESTRICT_RADIUS_M = mobility_robot_safety_radius_m()
+# None means unavailable, never a fabricated safety radius.
+MOBILITY_ROBOT_RESTRICT_RADIUS_M = (
+    mobility_robot_safety_radius_m() if site_location_required() else None
+)
 # -------- Mobility correction thresholds --------
 
 # Ignore very small residual position errors. Used by S5.
@@ -361,7 +371,9 @@ MOBILITY_SITE_MACRO_ACTIONS = {
 # Keep this public constant name for existing runtime modules. The value is now
 # loaded from the same site policy JSON that CommonCheckers uses, so callers do
 # not need to change their interface while avoiding duplicate definitions.
-MOBILITY_BUMP_CROSSING_MACROS = mobility_bump_crossing_macros()
+MOBILITY_BUMP_CROSSING_MACROS = (
+    mobility_bump_crossing_macros() if site_location_required() else {}
+)
 
 # Script-level policy. Low-level turn-move-turn commands may still be generated
 # internally by NMS, but experiment CSVs should use semantic movement/macro actions.

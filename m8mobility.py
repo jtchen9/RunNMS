@@ -455,6 +455,8 @@ def _check_participant_links(now):
 
 
 async def _mobility_loop() -> None:
+    if not config.site_location_required():
+        return
     import time
     next_check = 0
     while True:

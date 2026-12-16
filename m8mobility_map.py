@@ -94,6 +94,7 @@ _FACING_YAW = {
 
 
 def _load_site_config() -> Dict[str, Any]:
+    config.require_mobility_site()
     path = Path(config.mobility_site_json_path())
     if not path.exists():
         raise FileNotFoundError(f"site config not found: {path}")
