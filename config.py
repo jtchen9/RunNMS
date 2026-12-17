@@ -9,6 +9,7 @@ NMS_NORTHBOUND_BY_HOSTNAME = {
     "jt-lab": "DemoRoom",
     "jt-home": "TinyHome",
     "jt-office": "SharedOffice",
+    "jt-laptop": "SharedOffice",
 }
 NMS_LAN_BY_HOSTNAME = {
     "jt-lab": "DemoRoom",
