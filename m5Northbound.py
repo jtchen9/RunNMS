@@ -888,10 +888,8 @@ def _build_experiment_snapshot(mobility_stops=None) -> Dict[str, Any]:
 
     if past_latest is not None:
         idle_duration_sec = int((now_dt - past_latest["_wrapup_until_dt"]).total_seconds())
-        snapshot = _empty_experiment_snapshot(state="idle", idle_duration_sec=idle_duration_sec)
-        if past_latest.get("mobility_stops"):
-            snapshot["mobility_stops"] = past_latest["mobility_stops"]
-        return snapshot
+        # Past-run diagnostics belong in History, not the current idle banner.
+        return _empty_experiment_snapshot(state="idle", idle_duration_sec=idle_duration_sec)
 
     return _empty_experiment_snapshot(state="idle")
 
@@ -991,8 +989,14 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
             scan_status = _json_dict_or_empty(meta.get("scan_status_json", ""))
             voice_status = _json_dict_or_empty(meta.get("voice_status_json", ""))
 
-            state, updated_at, reason = config.r.hmget(key_state(rid), ["state", "state_updated_at", "stop_reason"])
-            if state == "s7stopped" and updated_at:
+            state, updated_at, reason, stop_experiment = config.r.hmget(
+                key_state(rid), ["state", "state_updated_at", "stop_reason", "stop_experiment"]
+            )
+            # Registration without mobility intentionally uses s7stopped with
+            # stop_experiment=false. It is not an experiment failure.
+            if (state == "s7stopped" and updated_at
+                    and str(stop_experiment or "").lower() == "true"
+                    and config.is_site_resident(rid)):
                 mobility_stops.append((rid, updated_at, reason or "-"))
 
             robot_location = _reported_robot_location(rid, meta)
