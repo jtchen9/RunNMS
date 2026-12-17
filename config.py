@@ -15,6 +15,7 @@ NMS_LAN_BY_HOSTNAME = {
     "jt-lab": "DemoRoom",
     "jt-home": "TinyHome",
     "jt-office": "SharedOffice",
+    "jt-laptop": "SharedOffice",
 }
 hostname = socket.gethostname()
 try:
