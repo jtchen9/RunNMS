@@ -231,11 +231,15 @@ def _save_outgoing_command_preview(scanner: str, action: str, args: Dict[str, An
     )
 
     pipe = config.r.pipeline(transaction=True)
+    from tools.mechanical_workload import tag
+    workload = tag(pipe, scanner, key_state(scanner),
+                   source == "mobility" and _get_correction_counter(scanner) >= 0)
     pipe.xadd(
         config.key_cmd_stream(scanner),
         {
             "category": "mobility",
             "mobility_s1_managed": "1",
+            **workload,
             "action": action,
             "execute_at": now_ts,
             "created_at": now_ts,

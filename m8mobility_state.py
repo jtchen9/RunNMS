@@ -959,6 +959,8 @@ def enter_s0idle_on_command(scanner: str, action: str, args: Dict[str, Any]) -> 
     """
     action = str(action or "").strip()
     args = args or {}
+    from tools.mechanical_workload import scope
+    utility._hset_json(key_state(scanner), "workload_scope_json", scope(scanner, args))
     _s0_begin_command_diagnostics(scanner, action, args)
 
     stop = _load_stop()

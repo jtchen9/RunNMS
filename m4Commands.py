@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 import config
 import utility
 from tools.experiment_completion import nms_experiment_completion
+from tools.mechanical_workload import ingest as ingest_workload
 from tools.preparation.nms_preparation_gate import serialized, require_manual_admission, row_allowed
 import m1Registry
 import m7Traffic
@@ -102,7 +103,8 @@ def record_heartbeat(scanner, status_report, peer, config, utility, registry):
         updates['last_status_report'] = now
     config.r.hset(config.key_scanner_meta(scanner), mapping=updates)
     config.r.sadd(config.KEY_REGISTRY, scanner)
-    return {'status': 'ok', 'protocol': 'native-control-v1', 'server_now': now}
+    return {'status': 'ok', 'protocol': 'native-control-v1', 'server_now': now,
+            'workload_ack': ingest_workload(scanner, status_report)}
 
 
 @router.get("/cmd/control-capabilities", tags=["4 Commands (Polling)"])
@@ -1960,6 +1962,7 @@ def cmd_poll(
 
     server_now_str = utility.local_ts()
     mobility_report_process_result = {}
+    workload_ack = ingest_workload(scanner, req.status_report)
 
     try:
         limit = int(req.limit or 20)
@@ -2123,6 +2126,7 @@ def cmd_poll(
         "mobility_report_process_result": mobility_report_process_result,
         "experiment_finalize_result": experiment_finalize_result,
         "traffic_ack_ids": traffic_ack_ids,
+        "workload_ack": workload_ack,
         "traffic_rejections": traffic_rejections,
     }
 
