@@ -131,6 +131,18 @@ def _pose_is_in_free_space(scanner: str, loc: Dict[str, Any]) -> tuple[bool, str
 
 
 def _activate_mobility_after_registration(scanner: str, loc: Dict[str, Any], now: str) -> None:
+    from tools.preparation.route_truncation import records, retired, point
+    doc = preparation_active()
+    if retired(doc, scanner):
+        from tools.preparation.nms_preparation_batch import segment_distance
+        from m8mobility_state_store import _save_stop
+        stop = records(doc)[scanner]
+        xy = stop.get("xy")
+        a, b = stop.get("failed_segment") or (xy, xy)
+        if not a or segment_distance(point(loc), point(loc), a, b) > config.MOBILITY_POS_IGNORE_THRESH_M:
+            _save_stop(True, "Retired robot moved during experiment")
+        _mark_mobility_not_ready(scanner, "Route ended for this experiment")
+        return
     # A returning robot must never release a stop raised by any participant.
     stop = _load_stop()
     if stop.get("stop"):

@@ -1710,7 +1710,7 @@ def _collect_due_commands_registered(scanner: str, limit: int, server_now_str: s
             continue
 
         age_sec = int((server_now - exec_at).total_seconds())
-        if age_sec > config.CMD_EXPIRE_SEC:
+        if age_sec > config.CMD_EXPIRE_SEC and fields.get("route_end") != "1":
             skipped_expired += 1
             continue
 
@@ -1736,7 +1736,9 @@ def _collect_due_commands_registered(scanner: str, limit: int, server_now_str: s
             if age_sec > config.MOBILITY_POLL_STALE_SEC or m8mobility.should_block_command("mobility"):
                 continue
         due_cmds.append((xid, f2))
-        if len(due_cmds) >= limit:
+        # One retirement command per poll. The ACK removes scan.stop from
+        # the stream before sta.shutdown becomes the first eligible record.
+        if fields.get("route_end") == "1" or len(due_cmds) >= limit:
             break
 
     return {
@@ -2651,6 +2653,8 @@ def cmd_preparation_status() -> Dict[str, Any]:
     if not d:
         return {"status": "idle"}
     return {"status": "ok", "experiment": d["snapshot"],
+            "route_stops": d["runtime"].get("route_stops", {}),
+            "route_stop_fallback": d["runtime"].get("route_stop_fallback", ""),
             "phase": d["runtime"]["phase"], "released": d["runtime"]["released"],
             "cancel_requested": d["runtime"]["cancel_requested"],
             "delivery_blocked": d["blocked"], "last_delivery": d["last_delivery"]}

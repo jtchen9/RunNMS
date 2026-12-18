@@ -191,6 +191,7 @@ def _save_last_issued_command(scanner: str, action: str, args: Dict[str, Any]) -
         key_time(scanner),
         {
             "last_planned_command_issued_at": ts,
+            "matched_terminal_report": "0",
         },
     )
 

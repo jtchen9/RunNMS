@@ -224,6 +224,10 @@ def manual_resume(scanner: str) -> Dict[str, Any]:
     """
     if not config.site_location_required():
         return {"status": "blocked", "detail": f"Mobility is not enabled at site {config.NMS_LAN_SITE}"}
+    from tools.preparation.nms_preparation_gate import active
+    from tools.preparation.route_truncation import records
+    if scanner in records(active()):
+        return {"status": "blocked", "detail": "Route already truncated for this experiment"}
     _cancel_runtime_timers(scanner)
     queue_cleanup = _clear_command_queues_for_scanner(scanner)
 
@@ -420,6 +424,10 @@ def _dispatch_due_mobility_command_locked(xid: str, fields: Dict[str, str]) -> N
 
     if registration_blocks_commands(scanner) or _load_stop().get("stop"):
         return
+    from tools.preparation.nms_preparation_gate import active
+    from tools.preparation.route_truncation import retired
+    if retired(active(), scanner):
+        return
     if _get_state(scanner) == S0_IDLE:
         if not link.poll_fresh(scanner):
             return  # Idle absence is allowed; keep the original row and its order.
@@ -437,6 +445,7 @@ def _dispatch_due_mobility_command_locked(xid: str, fields: Dict[str, str]) -> N
         except Exception:
             pass
 
+@preparation_serialized
 def _check_participant_links(now):
     if _load_stop().get("stop"):
         return
@@ -469,6 +478,8 @@ async def _mobility_loop() -> None:
             if time.monotonic() >= next_check:
                 next_check = time.monotonic() + config.MOBILITY_LINK_CHECK_SEC
                 _check_participant_links(server_now_str)
+            from tools.preparation.route_truncation import settle
+            settle()
             due = _collect_due_mobility_commands(server_now_str)
 
             # Oldest due command per robot first. A reconnect halfway through
@@ -503,6 +514,10 @@ def should_block_command(category: str) -> bool:
 @router.post("/mobility/init", tags=["8 Mobility"])
 def api_mobility_init() -> Dict[str, Any]:
     preparation_require_manual()
+    from tools.preparation.nms_preparation_gate import active
+    from tools.preparation.route_truncation import records
+    if records(active()):
+        return {"status": "blocked", "detail": "End this experiment before resetting mobility"}
     return mobility_init()
 
 

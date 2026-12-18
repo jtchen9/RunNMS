@@ -382,10 +382,27 @@ def _build_dynamic_map(exclude_scanner: str = "") -> np.ndarray:
     """
     static_map = _load_static_map()
     dynamic = np.zeros_like(static_map, dtype=np.uint8)
+    # Robots powered off on the route remain obstacles throughout this attempt.
+    from tools.preparation.nms_preparation_gate import active
+    from tools.preparation.route_truncation import records
+    reservations = records(active())
+    for name, stop in reservations.items():
+        if name != exclude_scanner and stop.get("stopped_at"):
+            radius = float(config.MOBILITY_ROBOT_RESTRICT_RADIUS_M)
+            if stop.get("xy"):
+                _rasterize_circle(dynamic, *stop["xy"], radius)
+            if stop.get("failed_segment"):
+                a, b = stop["failed_segment"]
+                steps = max(1, math.ceil(math.dist(a, b) / _grid_resolution_m(dynamic)))
+                for i in range(steps + 1):
+                    _rasterize_circle(dynamic, a[0] + (b[0]-a[0])*i/steps,
+                                      a[1] + (b[1]-a[1])*i/steps, radius)
 
     scanners = sorted(list(config.r.smembers(config.KEY_REGISTRY)))
 
     for scanner in scanners:
+        if reservations.get(scanner, {}).get("stopped_at"):
+            continue
         if exclude_scanner and scanner == exclude_scanner:
             continue
 

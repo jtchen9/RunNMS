@@ -522,11 +522,15 @@ def _s0_begin_command_diagnostics(
     args: Dict[str, Any],
 ) -> None:
     """Start a fresh diagnostic record for every command presented to S0."""
+    config.r.hset(key_time(scanner), "matched_terminal_report", "0")
     utility._hset_many(
         key_state(scanner),
         {
             "s5_runtime_safety_stop_json": "",
             "last_s0_command_action": action,
+            # Preserve the full admitted leg across later reports and corrections.
+            "last_s0_start_json": _load_true(scanner),
+            "last_s0_target_json": "",
             "last_s0_command_args_json": args or {},
             "last_s0_command_at": utility.local_ts(),
             "last_s0_rejected_action": "",
@@ -807,6 +811,7 @@ def _s0_enter_mobility_move(scanner: str, args: Dict[str, Any]) -> Dict[str, Any
             _runtime_issue_message(bump_issues[0]),
         )
 
+    utility._hset_json(key_state(scanner), "last_s0_target_json", new_planned)
     _save_planned(scanner, new_planned)
 
     _clear_pending_sequence(scanner)
@@ -915,6 +920,7 @@ def _s0_enter_site_macro(scanner: str, action: str, args: Dict[str, Any]) -> Dic
         "start_error_x_m": dx,
         "start_error_y_m": dy,
     })
+    utility._hset_json(key_state(scanner), "last_s0_target_json", planned)
     _save_planned(scanner, planned)
     _save_s0_command_arg_overrides(
         scanner,
@@ -1275,6 +1281,11 @@ def enter_s1waiting_report_on_report(scanner: str) -> Dict[str, Any]:
         _set_state(scanner, S7_STOPPED, "missing mobility report at s1 entry")
         return s7stopped(scanner)
 
+    # S1 has checked the action, args and report time. A terminal result
+    # can establish that motion ended even when localization failed.
+    terminal = (str(report.get("last_exec_status", "")).lower() in ("completed", "ok", "failed")
+                and report.get("last_error_code") != "MOBILITY_BUSY")
+    config.r.hset(key_time(scanner), "matched_terminal_report", "1" if terminal else "0")
     _set_state(scanner, S2_EVALUATING_POLICY, "fresh report received")
     return run_state_machine(scanner)
 
@@ -2963,7 +2974,9 @@ def _s5_stop_experiment(
     _clear_outgoing_command_preview(scanner)
     _clear_s0_command_arg_overrides(scanner)
 
-    _save_stop(True, detail)
+    from tools.preparation.route_truncation import failure
+    if not failure(scanner, detail):
+        _save_stop(True, detail)
 
     utility._hset_many(
         key_state(scanner),
@@ -3455,7 +3468,10 @@ def _s5_compute_correction(scanner: str) -> Dict[str, Any]:
             "dynamic_blocked_count": path_debug.get("dynamic_blocked_count"),
         }
 
-        if blocked_cells or ramp_issues:
+        # Apply continuous clearance even between sampled map cells.
+        from tools.preparation.route_truncation import path_conflict
+        obstacle = path_conflict(scanner, (tx, ty), (px, py))
+        if blocked_cells or ramp_issues or obstacle:
             if not initial_script_execution:
                 _trace_followup_decision(
                     scanner,
@@ -3470,7 +3486,7 @@ def _s5_compute_correction(scanner: str) -> Dict[str, Any]:
             return _s5_stop_experiment(
                 scanner,
                 detail=(
-                    f"path unsafe in s5, "
+                    f"path unsafe in s5, reserved_by={obstacle}, "
                     f"blocked={len(blocked_cells)}, "
                     f"start_grid="
                     f"{path_debug.get('start', {}).get('grid')}, "
@@ -3759,23 +3775,14 @@ def _s6_issue_correction(scanner: str) -> Dict[str, Any]:
 # ===== s7stopped =====
 
 def s7stopped(scanner: str) -> Dict[str, Any]:
-    """
-    Stop state for the entire experiment.
-
-    Mobility-subsystem responsibility:
-    1) write global stop key
-    2) mark scanner as stopped
-    3) clear mobility-local transient state (timers, pending sequence, preview)
-
-    Outside mobility (NOT implemented here):
-    - stop command dispatch
-    - stop reports
-    - stop traffic sessions
-    """
+    """Retire this participant. Unresolved stops also latch global motion."""
     reason = utility._hget(key_state(scanner), "state_detail", "")
     reason = str(reason or "").strip() or "manual reset required"
 
-    _save_stop(True, reason)
+    from tools.preparation.route_truncation import failure
+    _cancel_runtime_timers(scanner)
+    if not failure(scanner, reason):
+        _save_stop(True, reason)
 
     _clear_pending_sequence(scanner)
     _clear_outgoing_command_preview(scanner)

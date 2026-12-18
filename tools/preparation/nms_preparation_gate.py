@@ -52,7 +52,14 @@ def row_allowed(scanner, fields):
     """Both robot and AP poll endpoints use this gate. Poll/report ingest continues."""
     doc = active()
     if not doc or doc["runtime"].get("released"):
-        return True
+        from tools.preparation.route_truncation import records, retired
+        if fields.get("route_end") == "1":
+            return bool(retired(doc, scanner) and not doc["runtime"]["cancel_requested"]
+                        and doc["snapshot"]["registration_uid"] == fields.get("registration_uid")
+                        and fields.get("action") in ("scan.stop", "sta.shutdown"))
+        if scanner in records(doc) and fields.get("action") == "sta.shutdown":
+            return False  # The safe prefix may still be executing.
+        return not retired(doc, scanner)
     rt, uid = doc["runtime"], doc["snapshot"]["registration_uid"]
     if rt["phase"] == "health":
         return (fields.get("preparation_uid") == uid and fields.get("action") in {
