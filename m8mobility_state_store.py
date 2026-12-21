@@ -92,6 +92,9 @@ def _clear_pose(scanner: str) -> None:
 # ===== state / stop helpers =====
 
 def _set_state(scanner: str, state: str, detail: str = "") -> None:
+    if state in ("s0idle", "s7stopped"):
+        from tools.move2scan import clear
+        clear(scanner)
     utility._hset_many(
         key_state(scanner),
         {
@@ -234,12 +237,15 @@ def _save_outgoing_command_preview(scanner: str, action: str, args: Dict[str, An
     from tools.mechanical_workload import tag
     workload = tag(pipe, scanner, key_state(scanner),
                    source == "mobility" and _get_correction_counter(scanner) >= 0)
+    from tools.move2scan import issue
+    sync_fields = issue(pipe, scanner, action, source)
     pipe.xadd(
         config.key_cmd_stream(scanner),
         {
             "category": "mobility",
             "mobility_s1_managed": "1",
             **workload,
+            **sync_fields,
             "action": action,
             "execute_at": now_ts,
             "created_at": now_ts,

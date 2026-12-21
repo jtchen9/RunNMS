@@ -412,6 +412,7 @@ MOBILITY_SCRIPT_BLOCKED_ACTIONS = {
 MOBILITY_SCRIPT_ALLOWED_ACTIONS = {
     "mobility.report.location",
     "mobility.move",
+    "mobility.move2scan",
     MOBILITY_MACRO_IN2OUT,
     MOBILITY_MACRO_OUT2IN,
 }

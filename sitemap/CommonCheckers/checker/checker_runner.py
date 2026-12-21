@@ -115,13 +115,22 @@ def validate_script(
     ap_roster = _load_json(ap_file) if ap_file.exists() else {"aps": []}
     from checker.script_model import ScriptRow, InitialPose
     from checker.operator_args import normalize_operator_args
-    source_rows = [ScriptRow(c["row_number"],c["scanner"],c["t_offset_sec"],c["category"].lower(),c["action"],c["args"])
+    # The same geometry, distance, spacing and collision rules apply to both.
+    sync_rows = {c["row_number"] for c in prepared_manifest["commands"]
+                 if c["action"] == "mobility.move2scan"}
+    source_rows = [ScriptRow(c["row_number"],c["scanner"],c["t_offset_sec"],c["category"].lower(),
+                             "mobility.move" if c["row_number"] in sync_rows else c["action"],c["args"])
                    for c in prepared_manifest["commands"]]
     initial_poses = {p["scanner"]: InitialPose(p["row_number"],p["scanner"],p["x_m"],p["y_m"],p["heading_deg"],.3,10)
                      for p in prepared_manifest["initial_positions"] if p.get("pose_required", True) and p["x_m"] is not None}
     from single_csv_authoring import reminder_issues
     issues, pose_issues = reminder_issues(prepared_manifest, macro_policy), []
     issues.extend(pose_issues)
+    for row in source_rows:
+        if row.row_number in sync_rows and (set(row.args) != {"x_m", "y_m"} or
+                any(type(x) not in (float, int) for x in row.args.values())):
+            issues.append(dict(level="error", code="MOVE2SCAN_TARGET", row_number=row.row_number,
+                               message="move2scan requires numeric x_m and y_m only. Use move for macro staging."))
 
     rows, reserved_issues, resolved_constant_count = resolve_reserved_launch_locations(
         source_rows,
@@ -176,7 +185,7 @@ def validate_script(
 
     if prepared_manifest is not None:
         report["validated_commands"] = [dict(row_number=r.row_number,scanner=r.scanner,t_offset_sec=r.t_offset_sec,
-                                             category=r.category,action=r.action,
+                                             category=r.category,action="mobility.move2scan" if r.row_number in sync_rows else r.action,
                                              args=normalize_operator_args(r.scanner, r.action, r.args, policy, site_id=association_site_id)
                                              if ok and r.action == "sta.ap.associate" else r.args)
                                         for r in rows]

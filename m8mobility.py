@@ -428,6 +428,9 @@ def _dispatch_due_mobility_command_locked(xid: str, fields: Dict[str, str]) -> N
     from tools.preparation.route_truncation import retired
     if retired(active(), scanner):
         return
+    if _get_state(scanner) != S0_IDLE and action == "mobility.move2scan":
+        # A late row waits in its original stream position through S1..S6.
+        return
     if _get_state(scanner) == S0_IDLE:
         if not link.poll_fresh(scanner):
             return  # Idle absence is allowed; keep the original row and its order.

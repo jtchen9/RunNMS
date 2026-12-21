@@ -18,6 +18,7 @@ from pathlib import Path
 import config
 import utility
 import m8mobility_link as link
+from tools import move2scan
 
 from preferred_direction_helper import (
     lookup_preferred_direction,
@@ -790,10 +791,12 @@ def _s0_move_planned_pose_from_args(
     }
 
 
-def _s0_enter_mobility_move(scanner: str, args: Dict[str, Any]) -> Dict[str, Any]:
+def _s0_enter_mobility_move(scanner: str, args: Dict[str, Any], *, action="mobility.move") -> Dict[str, Any]:
     _clear_site_macro_context(scanner)
     start_planned = _s0_init_planned(scanner)
     new_planned = _s0_move_planned_pose_from_args(scanner, args)
+    if action == move2scan.ACTION:
+        move2scan.begin(scanner, args, new_planned)
 
     # Runtime bump guard check for semantic mobility.move.
     #
@@ -822,13 +825,13 @@ def _s0_enter_mobility_move(scanner: str, args: Dict[str, Any]) -> Dict[str, Any
     utility._hset_many(
         key_state(scanner),
         {
-            "last_script_mobility_action": "mobility.move",
+            "last_script_mobility_action": action,
             "last_script_mobility_args_json": args or {},
             "last_script_mobility_planned_json": new_planned,
         },
     )
 
-    _set_state(scanner, S5_COMPUTING_CORRECTION, "script accepted: mobility.move")
+    _set_state(scanner, S5_COMPUTING_CORRECTION, f"script accepted: {action}")
     return run_state_machine(scanner)
 
 
@@ -961,6 +964,8 @@ def enter_s0idle_on_command(scanner: str, action: str, args: Dict[str, Any]) -> 
     args = args or {}
     from tools.mechanical_workload import scope
     utility._hset_json(key_state(scanner), "workload_scope_json", scope(scanner, args))
+    if action != move2scan.ACTION and move2scan.current(scanner):
+        move2scan.clear(scanner)
     _s0_begin_command_diagnostics(scanner, action, args)
 
     stop = _load_stop()
@@ -994,8 +999,8 @@ def enter_s0idle_on_command(scanner: str, action: str, args: Dict[str, Any]) -> 
         # ---------------------------------------------------------
         # mobility.move updates planned x/y. If heading_deg is omitted, planned
         # heading is preserved. S5 computes the robot-understandable command.
-        if action == "mobility.move":
-            return _s0_enter_mobility_move(scanner, args)
+        if action in ("mobility.move", move2scan.ACTION):
+            return _s0_enter_mobility_move(scanner, args, action=action)
 
         # ---------------------------------------------------------
         # Step 4: normalize remaining regular mobility command
@@ -1230,7 +1235,7 @@ def process_s1_event(scanner: str, source: str, timer_token: Optional[str] = Non
                     "location_recovery_phase": "need_report_location",
                     "robot_safety_state": "WAITING_LOCATION_RETRY",
                     "need_location_retry": "false",
-                    "state_detail": f"s1 timeout after {S1_REPORT_TIMEOUT_SEC}s",
+                    "state_detail": f"s1 timeout after {_report_timeout(scanner)}s",
                     "state_updated_at": utility.local_ts(),
                 },
             )
@@ -1253,7 +1258,7 @@ def process_s1_event(scanner: str, source: str, timer_token: Optional[str] = Non
                 _set_state(scanner, S7_STOPPED, detail)
                 return run_state_machine(scanner)
 
-            _set_state(scanner, S4_WAITING_LOCATION_RETRY, f"s1 timeout after {S1_REPORT_TIMEOUT_SEC}s")
+            _set_state(scanner, S4_WAITING_LOCATION_RETRY, f"s1 timeout after {_report_timeout(scanner)}s")
             return run_state_machine(scanner)
 
         return {
@@ -1306,6 +1311,11 @@ def _s1_has_fresh_report(scanner: str) -> tuple[bool, str]:
 
     return True, ""
 
+def _report_timeout(scanner):
+    # The inline runner has a 45 s hard deadline. This is not a dwell delay.
+    return S1_REPORT_TIMEOUT_SEC + (45 if move2scan.current(scanner).get("capture") else 0)
+
+
 def _s1_has_timed_out(scanner: str) -> tuple[bool, str]:
     issued_ts = utility._hget(key_time(scanner), "last_planned_command_issued_at", "")
     if not issued_ts:
@@ -1318,7 +1328,7 @@ def _s1_has_timed_out(scanner: str) -> tuple[bool, str]:
         return False, "time parse failed"
 
     elapsed = (now_dt - issued_dt).total_seconds()
-    if elapsed >= S1_REPORT_TIMEOUT_SEC:
+    if elapsed >= _report_timeout(scanner):
         return True, f"s1 report timeout after {int(elapsed)} sec"
 
     return False, ""
@@ -1344,6 +1354,10 @@ def _s1_report_matches_expected_command(scanner: str) -> tuple[bool, str]:
     if not isinstance(report_args, dict):
         return False, "report command args is not a JSON object"
 
+    if report_args.get("_m2s_token") != move2scan.current(scanner).get("token"):
+        return False, "move2scan attempt mismatch"
+    if "_m2s_token" in report_args:
+        report_args = {k: v for k, v in report_args.items() if k not in ("_m2s_token", "_m2s_capture")}
     if not expected_action:
         return False, "missing expected action"
     if report_action != expected_action:
@@ -1395,7 +1409,9 @@ def _release_s1_lock(scanner: str, owner: str) -> None:
     except Exception:
         pass
 
-def _start_s1_timer(scanner: str, delay=S1_REPORT_TIMEOUT_SEC) -> None:
+def _start_s1_timer(scanner: str, delay=None) -> None:
+    if delay is None:
+        delay = _report_timeout(scanner)
     _cancel_s1_timer(scanner)
 
     token = uuid.uuid4().hex
@@ -2209,6 +2225,8 @@ def s3solving_true_location(scanner: str) -> Dict[str, Any]:
             )
 
         _set_state(scanner, S5_COMPUTING_CORRECTION, "true location solved")
+        if move2scan.current(scanner):
+            return s5computing_correction(scanner, measured=loc)
         return run_state_machine(scanner)
 
     # Macro launch and landing decisions require measured AprilTag poses. Never
@@ -3022,10 +3040,12 @@ def _s5_clear_runtime_safety_stop(scanner: str) -> None:
     )
 
 
-def s5computing_correction(scanner: str) -> Dict[str, Any]:
+def s5computing_correction(scanner: str, *, measured=None) -> Dict[str, Any]:
     _s5_clear_runtime_safety_stop(scanner)
 
     result = _s5_compute_correction(scanner)
+    if measured is not None:
+        move2scan.resolve(scanner, measured, result)
 
     transition_to = result["transition_to"]
     _set_state(scanner, transition_to, result["detail"])
@@ -3042,6 +3062,14 @@ def s5computing_correction(scanner: str) -> Dict[str, Any]:
         }
 
     return run_state_machine(scanner)
+
+def _stationary_scan(scanner, err):
+    # A no-op move still needs a physical scan, then a fresh pose and S5 decision.
+    seq = [{"action": "mobility.report.location", "args": {}}]
+    _save_pending_sequence(scanner, seq, "stationary_move2scan")
+    return dict(status="ok", transition_to=S6_ISSUING_CORRECTION, detail="stationary move2scan",
+                error=err, pending_sequence=seq)
+
 
 def _s5_compute_correction(scanner: str) -> Dict[str, Any]:
     true_loc = _load_true(scanner)
@@ -3107,6 +3135,8 @@ def _s5_compute_correction(scanner: str) -> Dict[str, Any]:
     # ---------------------------------------------------------
     if initial_script_execution:
         if dpos <= config.MOBILITY_POS_IGNORE_THRESH_M:
+            if move2scan.current(scanner):
+                return _stationary_scan(scanner, err)
             _clear_pending_sequence(scanner)
             _clear_outgoing_command_preview(scanner)
 
@@ -3374,6 +3404,8 @@ def _s5_compute_correction(scanner: str) -> Dict[str, Any]:
     }
 
     if not action:
+        if initial_script_execution and move2scan.current(scanner):
+            return _stationary_scan(scanner, err)
         _clear_pending_sequence(scanner)
         _clear_outgoing_command_preview(scanner)
         _clear_site_macro_context(scanner)

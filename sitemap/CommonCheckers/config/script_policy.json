@@ -247,6 +247,7 @@
     "mobility": [
       "mobility.report.location",
       "mobility.move",
+      "mobility.move2scan",
       "mobility.in2out",
       "mobility.out2in"
     ],
@@ -321,6 +322,26 @@
           "heading_deg": {
             "min_inclusive": 0.0,
             "max_exclusive": 360.0
+          }
+        }
+      },
+      "mobility.move2scan": {
+        "allowed_keys": [
+          "x_m",
+          "y_m"
+        ],
+        "required_keys": [
+          "x_m",
+          "y_m"
+        ],
+        "numeric_ranges": {
+          "x_m": {
+            "min_inclusive": 1.4,
+            "max_exclusive": 10.1
+          },
+          "y_m": {
+            "min_inclusive": 0.3,
+            "max_exclusive": 11.1
           }
         }
       },
@@ -534,6 +555,7 @@
   "allowed_mobility_actions": [
     "mobility.report.location",
     "mobility.move",
+    "mobility.move2scan",
     "mobility.in2out",
     "mobility.out2in"
   ],
@@ -544,6 +566,7 @@
   ],
   "moving_mobility_actions": [
     "mobility.move",
+    "mobility.move2scan",
     "mobility.in2out",
     "mobility.out2in"
   ],

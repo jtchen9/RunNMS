@@ -217,6 +217,8 @@ async def ingest_monitor(scanner: str, request: Request):
         raise HTTPException(413, 'Monitor report exceeds 2 MB')
     try:
         report = json.loads(body)
+        if isinstance(report, dict) and "move2scan" in report:
+            raise ValueError("Only the mobility solver may attach a synchronized pose")
         receipt = accept(report, scanner, config, utility.local_ts())
     except (ValueError, TypeError, KeyError) as exc:
         raise HTTPException(422, str(exc))

@@ -1712,7 +1712,19 @@ def _collect_due_commands_registered(scanner: str, limit: int, server_now_str: s
             continue
 
         age_sec = int((server_now - exec_at).total_seconds())
-        if age_sec > config.CMD_EXPIRE_SEC and fields.get("route_end") != "1":
+        if fields.get("m2s_drain") == "1":
+            from tools.mechanical_workload import scope
+            if not scope(scanner, {"_experiment": fields}):
+                continue
+            # A normal scheduled shutdown must not overtake a late move/correction.
+            # Independent failure retirements use their own route_end commands.
+            if m8mobility._get_state(scanner) != m8mobility.S0_IDLE:
+                continue
+            if any(r.get("scanner") == scanner and r.get("registration_uid") == fields.get("registration_uid")
+                   and r.get("execute_at", "") <= exec_at_s
+                   for _, r in config.r.xrange(config.KEY_MOBILITY_CMD_STREAM)):
+                continue
+        elif age_sec > config.CMD_EXPIRE_SEC and fields.get("route_end") != "1":
             skipped_expired += 1
             continue
 
@@ -2027,7 +2039,8 @@ def cmd_poll(
             # - do not save last_mobility_report_json
             # - do not update last_mobility_report_at
             # - do not call m8mobility.on_report_received()
-            if final_report is not None:
+            from tools.move2scan import receive
+            if final_report is not None and receive(scanner, final_report):
                 try:
                     config.r.hset(
                         key_report(scanner),

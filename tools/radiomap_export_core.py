@@ -247,7 +247,7 @@ def load_commands(path, macro_endpoints):
         action = row["action"].strip()
         args = json.loads(row["args_json"] or "{}")
         target = None
-        if action == "mobility.move":
+        if action in ("mobility.move", "mobility.move2scan"):
             target = xy([args.get("x_m"), args.get("y_m")])
         elif action in macro_endpoints:
             target = xy(macro_endpoints[action])
@@ -257,6 +257,29 @@ def load_commands(path, macro_endpoints):
         if any(c["action"].startswith(("scan.", "mobility.")) for c in cmds) and robot not in roster:
             raise ValueError(f"Missing I/J initial roster for {robot}")
     return roster, commands
+
+
+def synchronized_visit(monitor, spec, commands, robot, experiment, offset):
+    """Resolve delayed moves by original CSV row, never by the next due time."""
+    proof = monitor["move2scan"]
+    registration = spec.source_manifest.get("registration_uid") or spec.session_meta.get("registration_uid")
+    if (not registration or proof["registration_uid"] != registration
+            or proof["experiment_id"] != experiment or proof["scanner"] != robot
+            or proof["outcome"] not in ("final", "intermediate")
+            or not proof["command_id"] or type(proof["attempt"]) is not int or proof["attempt"] < 0):
+        raise ValueError("Invalid move2scan acquisition identity")
+    command = next((cmd for cmd in commands.get(robot, []) if cmd["row"] == proof["row"]), None)
+    if (not command or command["action"] != "mobility.move2scan" or command["offset"] > offset + 1
+            or xy(proof["target"]) != command["target"]):
+        raise ValueError("move2scan does not match its registered CSV row")
+    if not (proof["motion_finished_epoch"] <= monitor["started_epoch"]
+            <= monitor["completed_epoch"] <= proof["camera_requested_epoch"]):
+        raise ValueError("Invalid move2scan acquisition interval")
+    pose = proof["pose"]
+    x, y, heading = (numeric(pose[k]) for k in ("x_m", "y_m", "heading_deg"))
+    if None in (x, y, heading):
+        raise ValueError("Missing measured move2scan pose")
+    return command, dict(x=x, y=y, heading_deg=heading, mode="estimated")
 
 
 def planned_visit(roster, commands, robot, offset):
@@ -493,23 +516,29 @@ def export_dataset(cfg: Settings):
                     seen_scans[source_key] = content
                     scan_id = identity("scan_", source_key)
                     offset = (when - start).total_seconds()
-                    target, visit_row, moved_at, scanning = planned_visit(roster, commands, robot, offset)
+                    monitor = item.get("monitor_report") or {}
+                    sync = "move2scan" in monitor
+                    if sync:
+                        cmd, loc = synchronized_visit(monitor, spec, commands, robot, cfg.expected_experiment, offset)
+                        target, visit_row, moved_at, scanning = cmd["target"], cmd["row"], cmd["offset"], True
+                        context, f, ft, context_error = None, None, None, ""
+                    else:
+                        target, visit_row, moved_at, scanning = planned_visit(roster, commands, robot, offset)
+                        context, f, ft, context_error = robot_context(frames, times, when, robot, cfg)
+                        loc = (context or {}).get("location") or {}
                     g = grid_index.get(coord_key(target)) if target else None
-                    context, f, ft, context_error = robot_context(frames, times, when, robot, cfg)
-                    loc = (context or {}).get("location") or {}
                     estimated = (numeric(loc.get("x")), numeric(loc.get("y")))
                     distance = math.dist(estimated, target) if target and None not in estimated and not context_error else None
                     exclusions = []
-                    monitor = item.get('monitor_report') or {}
                     if monitor:
                         if monitor.get('status') != 'completed' or monitor.get('restore_ok') is not True:
                             exclusions.append('monitor_' + str(monitor.get('status', 'unknown')))
                         first_epoch = numeric(monitor.get('started_epoch'))
                         last_epoch = numeric(monitor.get('completed_epoch'))
-                        if first_epoch is not None and last_epoch is not None:
+                        if not sync and first_epoch is not None and last_epoch is not None:
                             for command in commands.get(robot, []):
                                 move_epoch = start.timestamp() + command['offset']
-                                if command['action'] in ('mobility.move', 'mobility.in2out', 'mobility.out2in') and first_epoch <= move_epoch <= last_epoch:
+                                if command['action'] in ('mobility.move', 'mobility.move2scan', 'mobility.in2out', 'mobility.out2in') and first_epoch <= move_epoch <= last_epoch:
                                     exclusions.append('capture_interval_crosses_scheduled_motion')
                                     break
                     if offset < 0:
@@ -524,7 +553,7 @@ def export_dataset(cfg: Settings):
                         exclusions.append(context_error)
                     if None in estimated or loc.get("mode") not in ("estimated", "measured"):
                         exclusions.append("no_usable_estimated_location")
-                    if moved_at is not None and offset - moved_at < cfg.settling_seconds:
+                    if not sync and moved_at is not None and offset - moved_at < cfg.settling_seconds:
                         exclusions.append("scheduled_settling")
                     if distance is not None and distance > cfg.max_target_error_m:
                         exclusions.append("estimated_target_error")
@@ -544,6 +573,9 @@ def export_dataset(cfg: Settings):
                                 "phase": g.get("phase") if g else None, "room": g.get("room_id") if g else None,
                                 "planned_command_row": visit_row, "planned_last_move_offset_s": moved_at,
                                 "strict_trace_qualified": None}
+                    if sync:
+                        metadata.update(move2scan=monitor["move2scan"],
+                                        scan_time_basis="inline AX210 acquisition before AprilTag solve")
                     base = dict.fromkeys(COLUMNS, "")
                     base.update(survey_id=cfg.survey_id, survey_revision=cfg.survey_revision, source_session_ref=session_ref,
                                 scan_id=scan_id, robot_id=robot, scan_time=when.isoformat(), scan_time_original=original_time,
@@ -552,7 +584,7 @@ def export_dataset(cfg: Settings):
                                 estimated_x_m=estimated[0], estimated_y_m=estimated[1], estimated_heading_deg=numeric(loc.get("heading_deg")),
                                 location_mode=loc.get("mode") or "unknown", distance_to_target_m=distance,
                                 interval_kind="scan" if scanning else "unknown", script_offset_s=offset,
-                                qualified=int(qualified), exclusion_reason=";".join(exclusions), qualification_method=METHOD,
+                                qualified=int(qualified), exclusion_reason=";".join(exclusions), qualification_method="move2scan_v1" if sync else METHOD,
                                 scan_metadata_json=canonical(metadata))
                     for ap_id, band, radio_id, band_label in expected_radios:
                         ap, interface, radio_time = ap_context(frames, times, when, ap_id, band, cfg)

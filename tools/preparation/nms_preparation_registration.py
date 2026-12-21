@@ -54,10 +54,13 @@ def compile_operations(manifest,start,identity):
     check_policy_unchanged(manifest)
     from datetime import timedelta
     ops=[]
+    synchronized = {c["scanner"] for c in manifest["commands"] if c["action"] == "mobility.move2scan"}
     for c in sorted(manifest["commands"],key=lambda x:(x["t_offset_sec"],x["row_number"])):
         scanner,category,action=c["scanner"],c["category"].lower(),c["action"]
         args=dict(m4Commands._resolve_operator_args(scanner,action,m4Commands._resolve_ap_sta_alias(action,c["args"])))
         args["_experiment"]={k:identity[k] for k in ("lab_id","experiment_id","session_id","registration_uid")}
+        if action == "mobility.move2scan":
+            args["_experiment"]["row_number"] = c["row_number"]
         meta={k:identity[k] for k in ("lab_id","experiment_id","session_id","registration_uid")}
         fields=dict(meta,execute_at=(start+timedelta(seconds=c["t_offset_sec"])).strftime(config.TIME_FMT),
                     created_at=utility.local_ts(),action=action,args_json=json.dumps(args,ensure_ascii=False))
@@ -75,6 +78,8 @@ def compile_operations(manifest,start,identity):
             ops.extend([("hset",config.key_scanner_meta(scanner),mapping),("sadd",config.KEY_REGISTRY,scanner)])
             continue
         else:
+            if action == "sta.shutdown" and scanner in synchronized:
+                fields["m2s_drain"] = "1"
             fields["category"]=category;key=config.key_cmd_stream(scanner)
         ops.append(("xadd",key,fields))
     return ops

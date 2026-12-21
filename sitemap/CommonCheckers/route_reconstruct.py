@@ -137,7 +137,7 @@ def reconstruct(commands,initial_poses,policy=None, *, macro_policy=None):
             elif e['action']=='mobility.report.location':
                 e['status']='location_report_request'
                 # No measured position is present in this command; retain intended state only.
-            elif e['action']=='mobility.move':
+            elif e['action'] in ('mobility.move', 'mobility.move2scan'):
                 try:
                     args=dict(e['args'])
                     for cfg in macro_configs.values():

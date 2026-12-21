@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from checker.registration_csv import parse_registration_csv, CsvFormatError, _read, CSV_COLUMNS
 
-MOVING={'mobility.move','mobility.in2out','mobility.out2in'}
+MOVING={'mobility.move2scan','mobility.move','mobility.in2out','mobility.out2in'}
 
 def _write(rows):
     out=io.StringIO(newline='');csv.writer(out,lineterminator='\n').writerows(rows)
@@ -38,7 +38,7 @@ def expected_reminders(manifest,macro_policy):
             for later in commands[i+1:]:
                 if later['action']=='sta.shutdown':break
                 if later['action'] not in MOVING:continue
-                if later['action']!='mobility.move':
+                if later['action'] not in ('mobility.move','mobility.move2scan'):
                     raise CsvFormatError('REENTRY_REQUIRES_STAGING_MOVE','First moving command after shutdown must be mobility.move before a macro.',later['row_number'])
                 xy=_target(later,macro_policy);break
             result[first['row_number']]={'scanner':robot,'xy':xy}

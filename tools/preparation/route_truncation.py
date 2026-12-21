@@ -28,7 +28,7 @@ def destination(start, fields, macros):
         return point(macro_planned_pose_from_current(dict(x_m=start[0], y_m=start[1]), macros[action]))
     if action == "mobility.report.location":
         return start
-    if action != "mobility.move":
+    if action not in ("mobility.move", "mobility.move2scan"):
         raise ValueError("Unknown movement " + action)
     if "x_m" in args and "y_m" in args:
         return point(args)
