@@ -367,7 +367,7 @@ if __name__ == "__main__":
     SITE_FOLDER = Path(__file__).resolve().parents[1] / "sitemap" / "DemoRoom" / "script_authoring"
     CONFIG = Settings(
         workspace=WORKSPACE,
-        layout_svg=SITE_FOLDER / "DemoRoom.svg",
+        layout_svg=SITE_FOLDER / "DemoRoom-map.svg",
         static_map_xlsm=SITE_FOLDER / "AutoLab_DemoRoom_Template.xlsm",
         grid_csv=SITE_FOLDER / "Grid_DemoRoom.csv",
         output_zip=WORKSPACE,  # Replaced by the derived ZIP path.
