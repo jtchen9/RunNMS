@@ -190,12 +190,13 @@ def _clear_pending_sequence(scanner: str) -> None:
 def _save_last_issued_command(scanner: str, action: str, args: Dict[str, Any]) -> str:
     ts = utility.local_ts()
 
-    # S0 resets evidence at the start of each scripted command. A camera
-    # retry changes report identity and timing, but cannot start motor drive.
-    timing = {"last_planned_command_issued_at": ts}
-    if action != "mobility.report.location":
-        timing["matched_terminal_report"] = "0"
-    utility._hset_many(key_time(scanner), timing)
+    utility._hset_many(
+        key_time(scanner),
+        {
+            "last_planned_command_issued_at": ts,
+            "matched_terminal_report": "0",
+        },
+    )
 
     utility._hset_many(
         key_pose(scanner),
