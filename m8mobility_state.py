@@ -1288,11 +1288,15 @@ def enter_s1waiting_report_on_report(scanner: str) -> Dict[str, Any]:
         _set_state(scanner, S7_STOPPED, "missing mobility report at s1 entry")
         return s7stopped(scanner)
 
-    # S1 has checked the action, args and report time. A terminal result
-    # can establish that motion ended even when localization failed.
-    terminal = (str(report.get("last_exec_status", "")).lower() in ("completed", "ok", "failed")
-                and report.get("last_error_code") != "MOBILITY_BUSY")
-    config.r.hset(key_time(scanner), "matched_terminal_report", "1" if terminal else "0")
+    # S1 already matched this report to the issued action, arguments,
+    # attempt and time. A camera retry cannot establish a motor stop.
+    # Only an explicit Boolean from the motor driver authorizes isolation.
+    confirmed = report.get("motor_stop_confirmed") is True
+    if report.get("last_command") != "mobility.report.location":
+        config.r.hset(key_time(scanner), "matched_terminal_report", "1" if confirmed else "0")
+    elif report.get("motor_stop_confirmed") is False:
+        # A contradictory report (e.g. a busy robot) revokes old evidence.
+        config.r.hset(key_time(scanner), "matched_terminal_report", "0")
     _set_state(scanner, S2_EVALUATING_POLICY, "fresh report received")
     return run_state_machine(scanner)
 

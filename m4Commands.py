@@ -157,6 +157,7 @@ def _trace_compact_mobility_report_impl(
         ),
         "last_command_received_ts": report.get("last_command_received_ts"),
         "last_command_finished_ts": report.get("last_command_finished_ts"),
+        "motor_stop_confirmed": report.get("motor_stop_confirmed"),
         "last_exec_status": str(report.get("last_exec_status") or ""),
         "last_error_code": str(report.get("last_error_code") or ""),
         "last_error_detail": str(report.get("last_error_detail") or "")[:300],
