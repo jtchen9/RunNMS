@@ -1270,6 +1270,32 @@ def process_s1_event(scanner: str, source: str, timer_token: Optional[str] = Non
     finally:
         _release_s1_lock(scanner, owner)
 
+def _motion_ended(report: Dict[str, Any]) -> bool:
+    """Only for fresh S1-matched motor reports. This does not certify a pose."""
+    status = str(report.get("last_exec_status") or "").strip().lower()
+    code = str(report.get("last_error_code") or "").strip()
+    detail = str(report.get("last_error_detail") or "").strip()
+    if code == "MOBILITY_BUSY" or any(marker in (code + " " + detail).upper()
+                                      for marker in ("MOTOR_STOP", "MOTORSTOPFAILURE")):
+        return False
+    if status in ("completed", "ok", "failed"):
+        return True
+    if status != "error":
+        return False
+    start = report.get("last_command_received_ts")
+    end = report.get("last_command_finished_ts")
+    if not (type(start) in (int, float) and type(end) in (int, float)
+            and 0 < start < end < math.inf):
+        return False
+    # RunScanner emits these after drive cleanup. A failed stop raises
+    # MotorStopFailure instead of returning the signed-turn recovery result.
+    if code in ("LOCATION_CAPTURE_FAIL", "NO_TAG_VISIBLE"):
+        return True
+    return (report.get("last_command") == "mobility.turn"
+            and code == "TURN_EXEC_FAIL"
+            and detail.startswith("SIGNED_TURN_ATTEMPT2_FAIL requested_angle_deg="))
+
+
 def enter_s1waiting_report_on_report(scanner: str) -> Dict[str, Any]:
     """
     Handle mobility report in S1.
@@ -1288,11 +1314,13 @@ def enter_s1waiting_report_on_report(scanner: str) -> Dict[str, Any]:
         _set_state(scanner, S7_STOPPED, "missing mobility report at s1 entry")
         return s7stopped(scanner)
 
-    # S1 has checked the action, args and report time. A terminal result
-    # can establish that motion ended even when localization failed.
-    terminal = (str(report.get("last_exec_status", "")).lower() in ("completed", "ok", "failed")
-                and report.get("last_error_code") != "MOBILITY_BUSY")
-    config.r.hset(key_time(scanner), "matched_terminal_report", "1" if terminal else "0")
+    # A camera retry cannot establish a motor stop or erase a known one.
+    # BUSY contradicts the idle assumption, even on a camera probe.
+    if report.get("last_error_code") == "MOBILITY_BUSY":
+        config.r.hset(key_time(scanner), "matched_terminal_report", "0")
+    elif report.get("last_command") != "mobility.report.location":
+        config.r.hset(key_time(scanner), "matched_terminal_report",
+                      "1" if _motion_ended(report) else "0")
     _set_state(scanner, S2_EVALUATING_POLICY, "fresh report received")
     return run_state_machine(scanner)
 
