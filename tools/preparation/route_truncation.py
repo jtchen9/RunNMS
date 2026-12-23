@@ -260,6 +260,13 @@ def _commit(uid, failed=None, reason=""):
             if fallback or commands:
                 record_end(uid, now, "global_stop" if fallback else "robot_stop",
                            None if fallback else list(commands))
+            if failed:
+                # Only after the Redis transaction succeeds. Never block retirement on logging errors.
+                try:
+                    from tools.maintenance.mobility_history import record_failure
+                    record_failure(snap, failed, rt["route_stops"][failed], fallback)
+                except Exception:
+                    log.exception("Maintenance history not saved for %s / %s", uid, failed)
             log.warning("Mobility stops for %s: %s; global fallback=%s", uid, rt["route_stops"], fallback)
             return True
     raise RuntimeError("Concurrent route changes prevented a safe commit")
