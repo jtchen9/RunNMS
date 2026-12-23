@@ -1,4 +1,77 @@
 {
+  "manual_notes": {
+    "small_batteries": {
+      "alpha": [],
+      "bravo": [
+        "2026-12-23: Shorter runtime than peers, better than Echo. Monitor."
+      ],
+      "charlie": [],
+      "delta": [],
+      "echo": [
+        "Formerly installed on Bravo. Two reported full discharges by 2026-12-23.",
+        "2026-12-23: 98% to 25% over 12 hours. Peers ended near 40%. Monitor."
+      ],
+      "foxtrot": [],
+      "golf": [],
+      "hotel": [],
+      "india": [],
+      "julia": []
+    },
+    "large_batteries": {
+      "L1": {
+        "assigned": "alpha",
+        "history": []
+      },
+      "L2": {
+        "assigned": "bravo",
+        "history": []
+      },
+      "L3": {
+        "assigned": "charlie",
+        "history": [
+          "2026-12-23: Reported drained during overnight run on Charlie. Motor and camera power loss. Hold from unattended use pending inspection and runtime check."
+        ]
+      },
+      "L4": {
+        "assigned": "delta",
+        "history": []
+      },
+      "L5": {
+        "assigned": "echo",
+        "history": []
+      },
+      "L6": {
+        "assigned": "foxtrot",
+        "history": []
+      },
+      "L7": {
+        "assigned": "golf",
+        "history": []
+      },
+      "L8": {
+        "assigned": "hotel",
+        "history": []
+      },
+      "L9": {
+        "assigned": "india",
+        "history": []
+      },
+      "L10": {
+        "assigned": "julia",
+        "history": []
+      },
+      "L11": {
+        "assigned": "DemoRoom spare",
+        "history": [
+          "2026-12-23: Briefly substituted for L3 on Charlie. Mobility preflight passed. Endurance untested in this check."
+        ]
+      },
+      "L12": {
+        "assigned": "DemoRoom spare",
+        "history": []
+      }
+    }
+  },
   "schema_version": 1,
   "rates": {},
   "active": {
