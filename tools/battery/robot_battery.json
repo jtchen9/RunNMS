@@ -1,5 +1,16 @@
 {
-  "standby_rates": {},
+  "standby_rates": {
+    "twin-scout-alpha": 1.875,
+    "twin-scout-bravo": 1.875,
+    "twin-scout-charlie": 1.875,
+    "twin-scout-delta": 1.875,
+    "twin-scout-echo": 1.875,
+    "twin-scout-foxtrot": 1.875,
+    "twin-scout-golf": 1.875,
+    "twin-scout-hotel": 1.875,
+    "twin-scout-india": 1.875,
+    "twin-scout-julia": 1.875
+  },
   "manual_notes": {
     "small_batteries": {
       "alpha": [],
