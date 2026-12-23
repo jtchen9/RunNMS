@@ -80,6 +80,8 @@ def complete_once(xid, expected_identity, notify):
         if now < deadline:
             return False, {"status": "not_due", "registry_id": xid}
 
+        from tools.battery.nms_battery_api import record_end
+        record_end(fields.get("registration_uid"), fields["end_at"], "experiment_end")
         result = notify(fields)
         # The old transport helper treats non-JSON HTTP responses as ok. Such a
         # response is not explicit backend acceptance and must remain pending.

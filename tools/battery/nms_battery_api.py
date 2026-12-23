@@ -127,3 +127,32 @@ def update_battery(body: Annotated[List[BatteryReading], Body(
     finally:
         if lock.owned():
             lock.release()
+
+
+def record_end(uid, stamp, reason, robots=None):
+    """Optional bookkeeping must never prevent cleanup or robot shutdown."""
+    try:
+        battery_store().mark_end(uid, stamp, reason, robots)
+    except Exception:
+        logger.exception("Could not record battery cutoff for %s", uid)
+
+
+@router.get("/battery/pending", tags=["4 Commands (Polling)"])
+def pending_battery():
+    """Check the last registration and individual cutoffs before charging or reuse."""
+    return battery_store().pending()
+
+
+@router.post("/battery/finish", tags=["4 Commands (Polling)"])
+def finish_battery(registration_uid: str,
+                   percentages: Annotated[dict[str, Annotated[float, Field(strict=True, ge=0, le=100)]], Body(examples=[{"alpha": 40, "echo": 25}])],
+                   measured_at: Annotated[str | None, Body()] = None,
+                   cutoff_overrides: Annotated[dict[str, str] | None, Body()] = None):
+    """Confirm actual levels before charging. Override stop times if Pi power continued.
+    Local YYYY-MM-DD-HH:MM:SS. measured_at defaults to now. Override with "running" if still on.
+    Unknown standby drain skips learning but saves the reading until registration.
+    """
+    try:
+        return battery_store().finish(registration_uid, percentages, cutoff_overrides, measured_at=measured_at)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(422, str(exc)) from exc

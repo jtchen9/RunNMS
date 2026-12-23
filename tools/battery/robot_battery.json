@@ -1,14 +1,16 @@
 {
+  "standby_rates": {},
   "manual_notes": {
     "small_batteries": {
       "alpha": [],
       "bravo": [
+        "By 2026-12-23: One reported discharge while left connected after Pi shutdown. Cause unconfirmed.",
         "2026-12-23: Shorter runtime than peers, better than Echo. Monitor."
       ],
       "charlie": [],
       "delta": [],
       "echo": [
-        "Formerly installed on Bravo. Two reported full discharges by 2026-12-23.",
+        "Formerly installed on Bravo. Two reported full discharges by 2026-12-23 while connected after shutdown. Cause unconfirmed.",
         "2026-12-23: 98% to 25% over 12 hours. Peers ended near 40%. Monitor."
       ],
       "foxtrot": [],

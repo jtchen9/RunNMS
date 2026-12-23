@@ -256,6 +256,10 @@ def _commit(uid, failed=None, reason=""):
                 pipe.execute()
             except WatchError:
                 continue
+            from tools.battery.nms_battery_api import record_end
+            if fallback or commands:
+                record_end(uid, now, "global_stop" if fallback else "robot_stop",
+                           None if fallback else list(commands))
             log.warning("Mobility stops for %s: %s; global fallback=%s", uid, rt["route_stops"], fallback)
             return True
     raise RuntimeError("Concurrent route changes prevented a safe commit")

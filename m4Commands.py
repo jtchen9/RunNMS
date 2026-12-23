@@ -2169,6 +2169,22 @@ def cmd_ack(scanner: str, ack: CmdAck) -> Dict[str, Any]:
         approximate=True,
     )
 
+    if ack.status == "ok":
+        try:
+            from datetime import timedelta
+            from tools.battery.nms_battery_api import record_end
+            entries = config.r.xrange(config.key_cmd_stream(scanner), min=ack.cmd_id,
+                                      max=ack.cmd_id, count=1)
+            if entries:
+                command = entries[0][1]
+                if command.get("action") in ("sta.shutdown", "system.shutdown"):
+                    args = json.loads(command.get("args_json") or "{}")
+                    delay = int(args.get("time_to_wait", 60))
+                    scheduled = utility.parse_local_dt(finished_at) + timedelta(seconds=delay)
+                    record_end(command.get("registration_uid"), scheduled.strftime(config.TIME_FMT),
+                               "shutdown_scheduled", [scanner])
+        except Exception:
+            logging.exception("Battery shutdown timestamp unavailable")
     deleted = int(config.r.xdel(config.key_cmd_stream(scanner), ack.cmd_id))
 
     return {
@@ -2538,6 +2554,9 @@ def _delete_experiment_locked() -> Dict[str, Any]:
             detail=f"Unable to delete experiment registry: {type(e).__name__}: {e}",
         )
 
+    from tools.battery.nms_battery_api import record_end
+    for _, fields in registry_rows_for_web:
+        record_end(fields.get("registration_uid"), utility.local_ts(), "deleted")
     nms_experiment_completion.cancel_registration()
     queue_cleanup = m8mobility._clear_all_command_queues()
     web_datalake_notify = _notify_web_experiment_delete_from_rows(registry_rows_for_web)

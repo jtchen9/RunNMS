@@ -234,6 +234,8 @@ class BatteryStore:
                 raise ValueError("Robot is not a participant")
             if current < _time(active["registered_at"])[1]:
                 raise ValueError("Reading predates registration")
+            if robot in active.get("final_readings", {}):
+                raise ValueError("Battery reading already finalized for " + robot)
             previous = active["readings"].get(robot)
             profile = active["profile"]
             learned = False
@@ -256,9 +258,15 @@ class BatteryStore:
                     if accumulated_drop >= MIN_RATE_DROP_PERCENT:
                         interval = (current - _time(anchor["measured_at"])[1]).total_seconds()
                         rate = accumulated_drop * 3600.0 / interval
-                        data["rates"].setdefault(robot, {})[profile] = rate
+                        rates = data["rates"].setdefault(robot, {})
+                        previous_rate = rates.get(profile)
+                        rates[profile] = rate if previous_rate is None else (
+                            0.75 * previous_rate + 0.25 * rate)
+                        history = data.setdefault("rate_history", {}).setdefault(robot, {})
+                        history.setdefault(profile, []).append(f"{stamp}: {rate:.4f}")
                         learned = True
                         anchor = dict(new_reading)
+            active.get("cutoffs", {}).pop(robot, None)
             active["readings"][robot] = dict(new_reading, rate_anchor=anchor)
             return {"rate_updated": learned,
                     "rate_percent_per_hour": self._rate(data, robot, profile)}
@@ -266,6 +274,99 @@ class BatteryStore:
     @staticmethod
     def _rate(data, robot, profile):
         return data["rates"].get(robot, {}).get(profile, DEFAULT_RATES[profile])
+
+    def mark_end(self, uid, stamp, reason, robots=None):
+        """Keep the earliest per-robot end unless a scheduled shutdown supersedes it."""
+        _, end = _time(stamp)
+        with _LOCK:
+            data = self._read()
+            a = data["active"]
+            if not a or not uid or a["registration_uid"] != uid:
+                return
+            changed = False
+            for robot, reading in a["readings"].items():
+                if robots is not None and robot not in robots:
+                    continue
+                if robot in a.get("final_readings", {}) or end <= _time(reading["measured_at"])[1]:
+                    continue
+                cuts = a.setdefault("cutoffs", {})
+                if robot in cuts and (reason != "shutdown_scheduled" or
+                                      cuts[robot]["reason"] == reason):
+                    continue
+                cuts[robot] = {"at": stamp, "reason": reason}
+                changed = True
+            if changed:
+                self._write(data)
+
+    def pending(self):
+        with _LOCK:
+            data = self._read()
+            a = data["active"]
+            if not a or not a["readings"]:
+                return {}
+            return {"registration_uid": a["registration_uid"], "profile": a["profile"],
+                    "standby_rates": data.get("standby_rates", {}),
+                    "pending": {r: {"baseline": v.get("rate_anchor", v),
+                                    "cutoff": a.get("cutoffs", {}).get(r)}
+                                for r, v in a["readings"].items()
+                                if r not in a.get("final_readings", {})}}
+
+    def finish(self, uid, percentages, overrides=None, *, measured_at=None, now=None):
+        """One atomic morning batch. Never infer actual charge from elapsed time."""
+        _, current = _time(now)
+        measured_stamp, measured = _time(measured_at or current.strftime(TIME_FMT))
+        if measured > current:
+            raise ValueError("Measurement time cannot be in the future")
+        overrides = overrides or {}
+        if not percentages or set(overrides) - set(percentages):
+            raise ValueError("Supply percentages and matching optional cutoff keys")
+        with _LOCK:
+            data = self._read()
+            a = data["active"]
+            if not a or uid != a["registration_uid"]:
+                raise ValueError("Registration changed")
+            results = {}
+            for alias, percent in percentages.items():
+                names = [r for r in a["readings"] if alias.strip().lower() in
+                         (r.lower(), r.lower().removeprefix("twin-scout-"))]
+                if len(names) != 1 or names[0] in results:
+                    raise ValueError("Unknown, duplicate or unmeasured robot: " + alias)
+                robot = names[0]
+                cut = a.get("cutoffs", {}).get(robot, {})
+                stamp = overrides.get(alias, cut.get("at"))
+                if stamp == "running":
+                    stamp = measured_stamp
+                if not stamp or _time(stamp)[1] > measured:
+                    raise ValueError("Missing cutoff or cutoff after reading for " + robot)
+                if robot in a.get("final_readings", {}):
+                    raise ValueError("Already finalized: " + robot)
+                last = a["readings"][robot]
+                if stamp <= last["measured_at"] or _percent(percent) > last["percent"]:
+                    raise ValueError("Check cutoff, baseline and charging for " + robot)
+                hours = (measured - _time(stamp)[1]).total_seconds() / 3600
+                standby = data.get("standby_rates", {}).get(robot)
+                record = {"at": stamp, "measured_at": measured_stamp, "percent": percent,
+                          "standby_hours": round(hours, 4),
+                          "reason": "manual" if alias in overrides else cut["reason"]}
+                if hours and standby is None:
+                    # A discharge spanning two states cannot identify both rates.
+                    result = {"rate_updated": False, "reason": "unknown_standby_rate"}
+                else:
+                    rate = _number(standby, "standby rate") if hours else 0
+                    if rate < 0:
+                        raise ValueError("Negative standby rate for " + robot)
+                    adjusted = percent + hours * rate
+                    record["standby_drop_estimate"] = hours * rate
+                    if adjusted > last["percent"]:
+                        result = {"rate_updated": False, "reason": "inconsistent_standby_drop"}
+                    else:
+                        result = self._apply_reading(data, uid, robot, adjusted, now=stamp)
+                        record["estimated_cutoff_percent"] = adjusted
+                record.update(result)
+                a.setdefault("final_readings", {})[robot] = record
+                results[robot] = record
+            self._write(data)
+            return results
 
     def estimate(self, registration_uid, robot, *, now=None):
         """Only the two public fields, or None (no battery UI).

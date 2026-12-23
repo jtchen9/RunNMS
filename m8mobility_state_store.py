@@ -125,7 +125,17 @@ def _save_stop(stop: bool, reason: str = "") -> None:
             ensure_ascii=False,
         ),
     )
-    
+
+    if stop:
+        try:
+            from tools.battery.nms_battery_api import record_end
+            rows = config.r.xrange(config.KEY_EXPERIMENT_REGISTRY, count=2)
+            if len(rows) == 1:
+                record_end(rows[0][1].get("registration_uid"), utility.local_ts(), "global_stop")
+        except Exception:
+            import logging
+            logging.exception("Battery stop timestamp unavailable")
+
 # ===== report / time helpers =====
 
 def _load_report_json(scanner: str) -> Dict[str, Any]:
