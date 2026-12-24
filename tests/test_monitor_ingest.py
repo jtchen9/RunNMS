@@ -71,11 +71,11 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(entry['normalization_status'],'unknown_bssid')
         self.assertIsNone(entry['normalized_RSSI_0'])
 
-    def test_retry_queues_report_without_a_local_receipt(self):
+    def test_immediate_retry_does_not_queue_twice(self):
         source = report()
         ingest.accept(source, 'echo', self.cfg, 'now')
-        ingest.accept(source, 'echo', self.cfg, 'later')
-        self.assertEqual(self.db.xlen('uplink:echo'), 2)
+        self.assertTrue(ingest.accept(source, 'echo', self.cfg, 'later')['duplicate'])
+        self.assertEqual(self.db.xlen('uplink:echo'), 1)
         self.assertEqual(list(self.db.scan_iter('nms:monitor:receipt:*')), [])
         self.assertTrue(self.db.exists('nms:monitor:latest:echo'))
         self.assertIn(self.db.ttl('nms:monitor:latest:echo'), (172799, 172800))
@@ -119,12 +119,16 @@ class IngestTests(unittest.TestCase):
         module.BeaconCatalog = ingest.BeaconCatalog
         app=FastAPI();app.include_router(module.router)
         with TestClient(app) as client:
-            response=client.post('/ingest_monitor/echo',json=report())
+            response=client.post('/ingest_monitor/echo',json=report(),
+                                 headers={'X-Scan-Send-Epoch': '110.125'})
             self.assertEqual(response.status_code,200,response.text)
             self.assertEqual(response.json()['report_id'],'a'*32)
             self.assertEqual(client.post('/ingest_monitor/echo',json=report()).status_code,200)
             self.assertEqual(list(self.db.scan_iter('nms:monitor:receipt:*')), [])
             latest=client.get('/scan/monitor/latest/echo').json()
+            self.assertEqual(latest['transport_timing']['send_attempt_epoch'], 110.125)
+            self.assertGreater(latest['transport_timing']['nms_received_epoch'], 110.125)
+            self.assertEqual(latest['started_epoch'], 99)
             self.assertEqual(latest['observations'][0]['normalized_RSSI_0'],-56)
             self.assertEqual(client.post('/ingest_monitor/echo',json={}).status_code,422)
 

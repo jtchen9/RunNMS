@@ -4,6 +4,7 @@ import copy
 import datetime as dt
 import json
 import math
+import time
 import re
 from tools.ap_power_normalization import BeaconCatalog, normalize_measurements
 
@@ -169,7 +170,11 @@ def chunks(item, limit):
 LATEST_TTL_SECONDS = 48 * 3600
 
 ACCEPT_LUA = '''
-for i=4,#ARGV do
+-- The robot drains oldest first and stops on a failed ACK. Recognize
+-- an immediate retry without a permanent receipt key per observation.
+local latest = redis.call('GET', KEYS[2])
+if latest and string.sub(latest, 1, string.len(ARGV[4])) == ARGV[4] then return 0 end
+for i=5,#ARGV do
   redis.call('XADD', KEYS[1], '*', 'received_at', ARGV[1], 'payload_text', ARGV[i])
 end
 redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
@@ -177,15 +182,25 @@ return 1
 '''
 
 
-def accept(report, scanner, config, received_at):
+def accept(report, scanner, config, received_at, *, timing=None):
     validate(report)
     normalized = normalize(report)
     item = make_item(normalized, scanner, received_at)
+    if timing is not None:
+        item['monitor_report']['transport_timing'] = timing
     parts = chunks(item, max(1024, int(config.UPLOAD_BATCH_MAX_BYTES) - 20000))
     key = config.key_uplink_stream(scanner)
     # Prefix distinguishes new queue objects from historical raw entry lists.
     payloads = [dumps({'schema': SCHEMA, 'item': p}) for p in parts]
-    summary = dumps({'report_id': report['report_id'], 'status': report['status'],
+    timing_fields = {k: report[k] for k in (
+        'trigger', 'scheduled_epoch', 'started_epoch', 'completed_epoch',
+        'generated_epoch', 'survey_timing') if k in report}
+    if timing is not None:
+        timing_fields['transport_timing'] = timing
+    # Keep report_id first so Lua can check the compact prefix without decoding
+    # thousands of observations on every upload.
+    prefix = dumps({'report_id': report['report_id']})[:-1] + ','
+    summary = dumps({'report_id': report['report_id'], **timing_fields, 'status': report['status'],
                      'restore_ok': report.get('restore_ok'), 'received_at': received_at,
                      'entries': len(item['entries']), 'parts': len(parts),
                      'paired_samples': sum(r.get('paired_samples', 0) for r in item['entries']),
@@ -193,9 +208,9 @@ def accept(report, scanner, config, received_at):
                      'observations': [{k: r.get(k) for k in ('bssid', 'ssid', 'freq', 'RSSI_0', 'RSSI_1',
                          'normalized_RSSI_0', 'normalized_RSSI_1', 'samples_0', 'samples_1',
                          'paired_samples', 'normalization_status')} for r in item['entries']]})
-    config.r.eval(ACCEPT_LUA, 2, key, 'nms:monitor:latest:' + scanner,
-                  received_at, summary, LATEST_TTL_SECONDS, *payloads)
-    return {'status': 'accepted', 'report_id': report['report_id'], 'duplicate': False,
+    inserted = config.r.eval(ACCEPT_LUA, 2, key, 'nms:monitor:latest:' + scanner,
+                  received_at, summary, LATEST_TTL_SECONDS, prefix, *payloads)
+    return {'status': 'accepted', 'report_id': report['report_id'], 'duplicate': inserted == 0,
             'parts': len(parts)}
 
 @router.get('/scan/capabilities', tags=['3 Southbound Ingest (Pi→NMS)'])
@@ -213,13 +228,22 @@ def scan_capabilities():
 async def ingest_monitor(scanner: str, request: Request):
     m1Registry.require_whitelisted(scanner)
     body = await request.body()
+    received = time.time()
+    received_at = utility.local_ts()
+    timing = {'nms_received_epoch': received}
+    try:
+        sent = float(request.headers.get('X-Scan-Send-Epoch', ''))
+        if math.isfinite(sent) and sent > 0:
+            timing['send_attempt_epoch'] = sent
+    except ValueError:
+        pass  # Legacy uploader or missing timing: keep the original observation.
     if len(body) > 2_000_000:
         raise HTTPException(413, 'Monitor report exceeds 2 MB')
     try:
         report = json.loads(body)
         if isinstance(report, dict) and "move2scan" in report:
             raise ValueError("Only the mobility solver may attach a synchronized pose")
-        receipt = accept(report, scanner, config, utility.local_ts())
+        receipt = accept(report, scanner, config, received_at, timing=timing)
     except (ValueError, TypeError, KeyError) as exc:
         raise HTTPException(422, str(exc))
     return receipt

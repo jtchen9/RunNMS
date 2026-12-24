@@ -1,5 +1,6 @@
 from typing import Optional, List, Dict, Any
 import json
+import time
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
@@ -163,6 +164,8 @@ def ap_poll(
 
 @router.post("/ap/traffic/{scanner}", tags=["6 AP Control"])
 def ap_traffic(scanner: str, req: APTrafficReq) -> Dict[str, Any]:
+    received_epoch = time.time()
+    received_at = utility.local_ts()
     m1Registry.require_whitelisted(scanner)
 
     try:
@@ -182,13 +185,13 @@ def ap_traffic(scanner: str, req: APTrafficReq) -> Dict[str, Any]:
         payload.setdefault("records", [])
         record_count = len(payload["records"])
     payload_text = json.dumps(payload, ensure_ascii=False)
-    received_at = utility.local_ts()
 
     try:
         config.r.xadd(
             config.key_ap_uplink_stream(scanner),
             {
                 "received_at": received_at,
+                "nms_received_epoch": str(received_epoch),
                 "time_start": ts0,
                 "time_end": ts1,
                 "record_count": str(record_count),
@@ -205,6 +208,7 @@ def ap_traffic(scanner: str, req: APTrafficReq) -> Dict[str, Any]:
                 "device_type": "ap",
                 "last_seen": received_at,
                 "last_ap_traffic": received_at,
+                "last_ap_traffic_received_epoch": str(received_epoch),
                 "last_ap_traffic_time_start": ts0,
                 "last_ap_traffic_time_end": ts1,
                 "last_ap_record_count": str(record_count),
