@@ -137,9 +137,12 @@ def extract_scans(rows, source, bindings, slots):
     for (robot, rid), parts in grouped.items():
         records = [parts[n] for n in sorted(parts)]
         report = records[0]["report"]
-        metadata = ("parts", "started_epoch", "completed_epoch", "status", "restore_ok", "ax210_mac", "iface")
+        metadata = ("parts", "started_epoch", "completed_epoch", "status", "restore_ok", "ax210_mac", "iface", "move2scan")
         if any(r["report"].get(k) != report.get(k) for r in records for k in metadata):
             raise ValueError(f"Inconsistent report metadata: {rid}")
+        evidence = report.get("move2scan")
+        if "move2scan" in report and not isinstance(evidence, dict):
+            raise ValueError(f"Invalid move2scan evidence: {rid}")
         matches = defaultdict(list)
         for rec in records:
             for n, entry in enumerate(rec["entries"]):
@@ -158,6 +161,7 @@ def extract_scans(rows, source, bindings, slots):
                    expected_parts=expected, received_parts=sorted(parts),
                    missing_parts=sorted(set(range(1, expected + 1)) - parts.keys()),
                    source_record_ids=[r["source_record_id"] for r in records],
+                   **({"move2scan": evidence} if evidence is not None else {}),
                    slots=[dict(ap_id=ap, band=band, **derive_slot(matches[ap, band])) for ap, band in slots]), records
 
 
