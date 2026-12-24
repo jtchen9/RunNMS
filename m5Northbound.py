@@ -7,6 +7,8 @@ import os
 import re
 import subprocess
 import asyncio
+import logging
+from contextvars import ContextVar
 import time
 import requests
 from fastapi import APIRouter
@@ -83,6 +85,9 @@ def _web_headers() -> Dict[str, str]:
 
 
 def _attach_traffic_origin(item: Dict[str, Any], fields: Dict[str, str]) -> None:
+    timing = _optional_json_dict(fields.get("traffic_timing_json"))
+    if timing:
+        item["traffic_timing"] = timing
     for name in ("execution_id", "record_id", "client_role", "server_host", "started_at",
                  "lab_id", "experiment_id", "experiment_session_id"):
         if fields.get(name):
@@ -260,6 +265,7 @@ def _post_upload_scan_batch(
         "ap_traffic_reports": ap_traffic_reports or [],
     }
 
+    _stamp_forward(payload)
     body = _upload_json_bytes(payload)
     cap = int(getattr(config, "AP_UPLOAD_MAX_BYTES", 2_000_000) if ap_traffic_reports
               else config.UPLOAD_BATCH_MAX_BYTES)
@@ -273,10 +279,16 @@ def _post_upload_scan_batch(
         pass
 
     try:
+        headers = _web_headers().copy()
+        sent = time.time()
+        headers["X-NMS-Send-Epoch"] = str(sent)
+        slot = _forward_slot.get()
+        if slot is not None:
+            slot.setdefault("first_send_epoch", sent)
         resp = requests.post(
             config.WEB_NMS_UPLOAD_URL,
             data=body,
-            headers={**_web_headers(), "Content-Type": "application/json"},
+            headers={**headers, "Content-Type": "application/json"},
             timeout=10,
             verify=getattr(config, "WEB_VERIFY_TLS", True),
         )
@@ -1003,6 +1015,7 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
 
             robot_states.append({
                 "robot_id": rid,
+                "status_timing": _optional_json_dict(meta.get("status_timing_json")),
                 "last_seen": last_seen,
                 "mode": "unknown",
                 "stream_state": stream_state,
@@ -1049,6 +1062,7 @@ def _build_status_snapshot(traffic_events: Optional[List[Dict[str, Any]]] = None
 
 def _post_report_status(snapshot: Dict[str, Any]) -> Tuple[bool, str, List[Dict[str, Any]]]:
     snapshot = startup_identity.attach(snapshot)
+    _stamp_forward(snapshot)
     try:
         config.r.set(config.KEY_NB_LAST_STATUS_PAYLOAD, json.dumps(snapshot, ensure_ascii=False))
         config.r.expire(config.KEY_NB_LAST_STATUS_PAYLOAD, config.NB_DEBUG_TTL_SEC)
@@ -1056,10 +1070,16 @@ def _post_report_status(snapshot: Dict[str, Any]) -> Tuple[bool, str, List[Dict[
         pass
 
     try:
+        headers = _web_headers().copy()
+        sent = time.time()
+        headers["X-NMS-Send-Epoch"] = str(sent)
+        slot = _forward_slot.get()
+        if slot is not None:
+            slot.setdefault("first_send_epoch", sent)
         resp = requests.post(
             config.WEB_NMS_STATUS_URL,
             json=snapshot,
-            headers=_web_headers(),
+            headers=headers,
             timeout=10,
             verify=getattr(config, "WEB_VERIFY_TLS", True),
         )
@@ -1227,23 +1247,65 @@ def _northbound_status_once(wifi_bssid: Optional[str] = None) -> Dict[str, Any]:
     }
 
 
-async def _northbound_loop():
-    while True:
+# The slot is a forwarding opportunity, never the observation timestamp.
+_forward_slot = ContextVar("forward_slot", default=None)
+
+
+def _stamp_forward(payload):
+    slot = _forward_slot.get()
+    if slot is not None:
+        payload["forward_timing"] = {**slot, "generated_epoch": time.time()}
+
+
+def _run_forward(kind, period, offset, target, skipped, callback):
+    slot = dict(time_basis="epoch_seconds", kind=kind, period_sec=period,
+                boundary_epoch=target-offset, scheduled_epoch=target,
+                started_epoch=time.time(), skipped_slots=skipped)
+    token = _forward_slot.set(slot)
+    start = time.monotonic()
+    try:
+        result = callback()
+        slot["ok"] = (result.get("ok", result.get("status") == "ok")
+                      and not result.get("ap_upload_errors")
+                      and not result.get("ap_upload_oversized"))
+    except Exception:
+        slot["ok"] = False
+        logging.exception("Northbound %s failed", kind)
+    finally:
+        _forward_slot.reset(token)
+        slot.update(completed_epoch=time.time(), elapsed_sec=time.monotonic()-start)
         try:
-            await asyncio.to_thread(_northbound_upload_once)
+            config.r.set(f"{config.KEY_PREFIX}nb:timing:{kind}", json.dumps(slot),
+                         ex=config.NB_DEBUG_TTL_SEC)
         except Exception:
-            pass
-        await asyncio.sleep(config.NORTHBOUND_UPLOAD_EVERY_SEC)
+            logging.exception("Cannot record northbound %s timing", kind)
+
+
+async def _forward_loop(kind, period, offset, callback):
+    # Recheck wall time after bounded waits. Never repeat a slot on clock rollback.
+    target = (int((time.time()-offset)//period)+1)*period + offset
+    previous = target-period
+    while True:
+        now = time.time()
+        if now < target:
+            await asyncio.sleep(min(1.0, target-now))
+            continue
+        target += int((now-target)//period)*period
+        skipped = (target-previous)//period - 1
+        await asyncio.to_thread(_run_forward, kind, period, offset, target, skipped, callback)
+        previous = target
+        # A slow POST must not trigger a burst of catch-up snapshots.
+        target = max(previous+period, (int((time.time()-offset)//period)+1)*period+offset)
+
+
+async def _northbound_loop():
+    await _forward_loop("minute", config.NORTHBOUND_UPLOAD_EVERY_SEC, 5,
+                        _northbound_upload_once)
 
 
 async def _status_loop():
-    while True:
-        try:
-            wifi_bssid = await asyncio.to_thread(_current_wifi_bssid)
-            _northbound_status_once(wifi_bssid)
-        except Exception:
-            pass
-        await asyncio.sleep(config.STATUS_EVERY_SEC)
+    await _forward_loop("status", config.STATUS_EVERY_SEC, 2,
+                        lambda: _northbound_status_once(_current_wifi_bssid()))
 
 
 def _freshness_state(last_seen: str, timeout_sec: int) -> str:
