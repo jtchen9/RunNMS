@@ -2,6 +2,7 @@ from typing import Optional, List, Dict, Any, Union
 from datetime import timedelta
 from pathlib import Path
 import json
+import time
 import logging
 import re
 import csv
@@ -85,22 +86,32 @@ class ControlHeartbeatReq(BaseModel):
     status_report: Dict[str, Any] = Field(default_factory=dict)
 
 
+def _status_fields(report, received, local, route):
+    """Only an observation replaces the status snapshot. Receipt is not sample time."""
+    keys = ("wifi_interfaces", "wifi_status", "scan_status", "voice_status")
+    if not isinstance(report, dict) or not any(isinstance(report.get(k), dict) for k in keys):
+        return {}
+    timing = report.get("status_timing")
+    evidence = {"robot": timing if isinstance(timing, dict) else None,
+                "nms_received_epoch": received, "route": route}
+    fields = {"last_status_report": local,
+              "status_timing_json": json.dumps(evidence, ensure_ascii=False)}
+    for key in keys:
+        value = report.get(key)
+        fields[key + "_json"] = json.dumps(
+            value if isinstance(value, dict) else {}, ensure_ascii=False)
+    return fields
+
+
 def record_heartbeat(scanner, status_report, peer, config, utility, registry):
+    received = time.time()
     registry.require_whitelisted(scanner)
     now = utility.local_ts()
     updates = {'device_type': 'robot', 'last_seen': now,
                'last_control_heartbeat': now}
     if peer:
         updates['last_control_heartbeat_ip'] = peer
-    if status_report:
-        interfaces = status_report.get('wifi_interfaces')
-        updates['wifi_interfaces_json'] = json.dumps(
-            interfaces if isinstance(interfaces, dict) else {}, ensure_ascii=False)
-        for field in ('wifi_status', 'scan_status', 'voice_status'):
-            value = status_report.get(field)
-            if isinstance(value, dict):
-                updates[field + '_json'] = json.dumps(value, ensure_ascii=False)
-        updates['last_status_report'] = now
+    updates.update(_status_fields(status_report, received, now, "heartbeat"))
     config.r.hset(config.key_scanner_meta(scanner), mapping=updates)
     config.r.sadd(config.KEY_REGISTRY, scanner)
     return {'status': 'ok', 'protocol': 'native-control-v1', 'server_now': now,
@@ -1971,6 +1982,7 @@ def cmd_poll(
     req: CmdPollReq,
     request: Request,
 ) -> Dict[str, Any]:
+    received = time.time()
     m1Registry.require_whitelisted(scanner)
 
     server_now_str = utility.local_ts()
@@ -2003,28 +2015,7 @@ def cmd_poll(
         if req.boot_id is not None:
             meta_updates["boot_id"] = (req.boot_id or "")[:80]
 
-        status_report = req.status_report or {}
-        if isinstance(status_report, dict) and status_report:
-            wifi_status = status_report.get("wifi_status") or {}
-            scan_status = status_report.get("scan_status") or {}
-            voice_status = status_report.get("voice_status") or {}
-
-            if isinstance(wifi_status, dict):
-                meta_updates["wifi_status_json"] = json.dumps(wifi_status, ensure_ascii=False)
-
-            # A complete report replaces the interface inventory. Older agents
-            # clear it so a downgrade cannot retain obsolete dual-radio telemetry.
-            wifi_interfaces = status_report.get("wifi_interfaces")
-            meta_updates["wifi_interfaces_json"] = json.dumps(
-                wifi_interfaces if isinstance(wifi_interfaces, dict) else {}, ensure_ascii=False)
-
-            if isinstance(scan_status, dict):
-                meta_updates["scan_status_json"] = json.dumps(scan_status, ensure_ascii=False)
-
-            if isinstance(voice_status, dict):
-                meta_updates["voice_status_json"] = json.dumps(voice_status, ensure_ascii=False)
-
-            meta_updates["last_status_report"] = server_now_str
+        meta_updates.update(_status_fields(req.status_report, received, server_now_str, "poll"))
 
         mobility_report_ok = False
         if isinstance(req.mobility_report, dict) and req.mobility_report:

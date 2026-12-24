@@ -13,16 +13,33 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
 import json
+import time
+
+ingest_workload = Mock(return_value={})
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 tree = ast.parse((ROOT / 'm4Commands.py').read_text())
-node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'record_heartbeat')
-exec(compile(ast.Module([node], []), 'm4Commands.py', 'exec'))
+nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+         and n.name in ("record_heartbeat", "_status_fields")]
+exec(compile(ast.Module(nodes, []), 'm4Commands.py', 'exec'))
 
 
 class HeartbeatTests(unittest.TestCase):
+    def test_timing_is_independent_of_contact(self):
+        for route in ("poll", "heartbeat"):
+            self.assertEqual(_status_fields({}, 21, "now", route), {})
+            self.assertEqual(_status_fields({"mechanical_workload": {}}, 21, "now", route), {})
+            report = {"wifi_status": {"connected": False}}
+            legacy = _status_fields(report, 21, "now", route)
+            self.assertIsNone(json.loads(legacy["status_timing_json"])["robot"])
+            report["status_timing"] = {"scheduled_epoch": 10, "started_epoch": 10.02}
+            current = _status_fields(report, 21, "now", route)
+            self.assertEqual(json.loads(current["status_timing_json"]),
+                             {"robot": report["status_timing"], "nms_received_epoch": 21,
+                              "route": route})
+
     def test_heartbeat_only_writes_status_and_liveness(self):
         db = Mock()
         config = NS(r=db, key_scanner_meta=lambda s:'meta:'+s, KEY_REGISTRY='registry')
