@@ -81,6 +81,27 @@ class IngestTests(unittest.TestCase):
         self.assertIn(self.db.ttl('nms:monitor:latest:echo'), (172799, 172800))
         self.assertEqual(self.db.ttl('uplink:echo'), -1)
 
+    def test_multipart_retry_after_another_scan(self):
+        a = report()
+        row = a['measurements']['entries'][0]
+        a['measurements']['entries'] = [{**row, 'bssid': f'02:00:00:00:00:{i:02x}'} for i in range(80)]
+        a['move2scan'] = {'attempt': 1, 'pose': {'x_m': 2.0}}
+        timing = {'send_attempt_epoch': 111.1, 'nms_received_epoch': 111.2}
+        first = ingest.accept(a, 'echo', self.cfg, 'first', timing=timing)
+        self.assertGreater(first['parts'], 1)
+        b = dict(report(), report_id='b'*32)
+        ingest.accept(b, 'echo', self.cfg, 'second')
+        self.assertTrue(ingest.accept(a, 'echo', self.cfg, 'retry')['duplicate'])
+        rows = self.db.xrange('uplink:echo')
+        self.assertEqual(len(rows), first['parts'] + 1)
+        for number, (_, fields) in enumerate(rows[:-1], 1):
+            meta = json.loads(fields['payload_text'])['item']['monitor_report']
+            self.assertEqual((meta['part'], meta['parts']), (number, first['parts']))
+            self.assertEqual(meta['transport_timing'], timing)
+            self.assertEqual(meta['move2scan'], a['move2scan'])
+        self.assertEqual(json.loads(self.db.get('nms:monitor:latest:echo'))['report_id'], 'b'*32)
+        self.assertGreater(self.db.ttl('nms:monitor:recent:echo'), 0)
+
     def test_large_report_chunks_atomically_and_reassembles_for_export(self):
         source=report(); row=source['measurements']['entries'][0]
         source['measurements']['entries']=[{**copy.deepcopy(row),'bssid':f'02:00:00:00:00:{i:02x}'} for i in range(80)]

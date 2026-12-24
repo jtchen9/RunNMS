@@ -170,13 +170,19 @@ def chunks(item, limit):
 LATEST_TTL_SECONDS = 48 * 3600
 
 ACCEPT_LUA = '''
--- The robot drains oldest first and stops on a failed ACK. Recognize
--- an immediate retry without a permanent receipt key per observation.
+-- One expiring index per scanner. Inline scans and the monitor uploader
+-- can interleave, so the latest summary alone cannot identify retries.
+local now = tonumber(ARGV[5])
+redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', now - tonumber(ARGV[3]))
+if redis.call('ZSCORE', KEYS[3], ARGV[4]) then return 0 end
+-- Also cover the last pre-upgrade report during a rolling deployment.
 local latest = redis.call('GET', KEYS[2])
-if latest and string.sub(latest, 1, string.len(ARGV[4])) == ARGV[4] then return 0 end
-for i=5,#ARGV do
+if latest and string.sub(latest, 1, string.len(ARGV[6])) == ARGV[6] then return 0 end
+for i=7,#ARGV do
   redis.call('XADD', KEYS[1], '*', 'received_at', ARGV[1], 'payload_text', ARGV[i])
 end
+redis.call('ZADD', KEYS[3], ARGV[5], ARGV[4])
+redis.call('EXPIRE', KEYS[3], ARGV[3])
 redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
 return 1
 '''
@@ -208,8 +214,9 @@ def accept(report, scanner, config, received_at, *, timing=None):
                      'observations': [{k: r.get(k) for k in ('bssid', 'ssid', 'freq', 'RSSI_0', 'RSSI_1',
                          'normalized_RSSI_0', 'normalized_RSSI_1', 'samples_0', 'samples_1',
                          'paired_samples', 'normalization_status')} for r in item['entries']]})
-    inserted = config.r.eval(ACCEPT_LUA, 2, key, 'nms:monitor:latest:' + scanner,
-                  received_at, summary, LATEST_TTL_SECONDS, prefix, *payloads)
+    inserted = config.r.eval(
+        ACCEPT_LUA, 3, key, 'nms:monitor:latest:' + scanner, 'nms:monitor:recent:' + scanner,
+        received_at, summary, LATEST_TTL_SECONDS, report['report_id'], time.time(), prefix, *payloads)
     return {'status': 'accepted', 'report_id': report['report_id'], 'duplicate': inserted == 0,
             'parts': len(parts)}
 

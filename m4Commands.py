@@ -168,6 +168,8 @@ def _trace_compact_mobility_report_impl(
         ),
         "last_command_received_ts": report.get("last_command_received_ts"),
         "last_command_finished_ts": report.get("last_command_finished_ts"),
+        **({"move2scan_evidence": report["move2scan_evidence"]}
+           if "move2scan_evidence" in report else {}),
         "motor_stop_confirmed": report.get("motor_stop_confirmed"),
         "last_exec_status": str(report.get("last_exec_status") or ""),
         "last_error_code": str(report.get("last_error_code") or ""),
@@ -2032,7 +2034,7 @@ def cmd_poll(
             # - do not update last_mobility_report_at
             # - do not call m8mobility.on_report_received()
             from tools.move2scan import receive
-            if final_report is not None and receive(scanner, final_report):
+            if final_report is not None and receive(scanner, final_report, received_epoch=received):
                 try:
                     config.r.hset(
                         key_report(scanner),

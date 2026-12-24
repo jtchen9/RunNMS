@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import uuid
+import time
 
 import config
 import utility
@@ -50,7 +51,7 @@ def issue(pipe, scanner, action, source):
     return {"m2s_token": ctx["token"], "m2s_capture": "1" if capture else "0"}
 
 
-def receive(scanner, report):
+def receive(scanner, report, *, received_epoch=None):
     """Remove large data before normal mobility persistence. Ignore stale polls."""
     sample = report.pop("move2scan", None)
     args = report.get("last_command_args") or {}
@@ -61,9 +62,26 @@ def receive(scanner, report):
     if not token or token != ctx.get("token") or ctx["action"] != report.get("last_command"):
         log.warning("Ignoring unmatched move2scan report from %s", scanner)
         return False
-    if ctx["capture"] and sample:
+    if ctx["capture"]:
+        sample = sample if isinstance(sample, dict) else {}
+        timing = {"nms_received_epoch": time.time() if received_epoch is None else received_epoch}
+        sent = sample.get("send_attempt_epoch")
+        if type(sent) in (int, float) and 0 < sent < math.inf:
+            timing["send_attempt_epoch"] = sent
+        sample["transport_timing"] = timing
+        # Keep failure evidence in the mobility trace, never as an RSSI zero.
+        scan = sample.get("report")
+        evidence = {"transport_timing": timing, "status": sample.get("status", "missing"),
+                    "attempt": ctx["attempt"], "command_id": ctx["command_id"]}
+        evidence.update({k: sample[k] for k in ("motion_finished_epoch", "camera_requested_epoch")
+                         if k in sample})
+        if isinstance(scan, dict):
+            evidence.update({k: scan[k] for k in ("report_id", "status", "restore_ok", "started_epoch",
+                             "completed_epoch", "generated_epoch") if k in scan})
+        report["move2scan_evidence"] = evidence
         try:
-            scan = sample["report"]
+            if not isinstance(scan, dict):
+                raise ValueError("no inline scan report")
             if not (scan["status"] == "completed" and scan["restore_ok"] is True
                     and scan["measurements"]["entries"]
                     and report["last_command_received_ts"] <= sample["motion_finished_epoch"]
@@ -72,14 +90,21 @@ def receive(scanner, report):
                 raise ValueError("unsuccessful acquisition or inconsistent timing")
             ctx["sample"] = sample
             # Do not overwrite a newer attempt if the S1 timeout just fired.
-            config.r.eval("""
+            stored = config.r.eval("""
                 local old = redis.call('GET', KEYS[1])
-                if old and cjson.decode(old).token == ARGV[1] then
+                if not old then return 0 end
+                local active = cjson.decode(old)
+                if active.token ~= ARGV[1] then return 0 end
+                if not active.sample then
                     redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
                 end
+                return 1
             """, 1, key(scanner), token, json.dumps(ctx, allow_nan=False), TTL)
+            if stored == 0:
+                return False
         except Exception as exc:
-            log.warning("move2scan %s missed (%s): %s", scanner, sample.get("status") if isinstance(sample, dict) else "invalid", exc)
+            evidence["reason"] = str(sample.get("detail") or str(exc))[:200]
+            log.warning("move2scan %s missed (%s): %s", scanner, evidence["status"], evidence["reason"])
     return True
 
 
@@ -105,7 +130,10 @@ def resolve(scanner, loc, result):
                     camera_requested_epoch=sample["camera_requested_epoch"],
                     accepted_at=utility.local_ts())
         scan["move2scan"] = info
-        accept(scan, scanner, config, info["accepted_at"])
+        timing = dict(sample.get("transport_timing") or {})
+        timing["nms_pose_joined_epoch"] = time.time()
+        scan["trigger"] = "move2scan"
+        accept(scan, scanner, config, info["accepted_at"], timing=timing)
         log.info("move2scan %s %s %s", scanner, scan["report_id"], info["outcome"])
     except Exception:
         # A measurement error must never change the motion state transition.
