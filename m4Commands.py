@@ -73,6 +73,7 @@ class CmdLoadCSVReq(BaseModel):
 
 
 class CmdPollReq(BaseModel):
+    traffic_timing_v1: bool = False
     limit: int = 20
     av_streaming: Optional[int] = None
     av_detail: Optional[str] = None
@@ -1684,7 +1685,7 @@ def cmd_enqueue(scanner: str, cmd: Cmd) -> Dict[str, Any]:
 
 
 @serialized
-def _collect_due_commands(scanner: str, limit: int, server_now_str: str) -> Dict[str, Any]:
+def _collect_due_commands(scanner: str, limit: int, server_now_str: str, *, timed=False) -> Dict[str, Any]:
     held = {"commands": [], "skipped": {"not_due": 0, "expired": 0, "bad_time": 0},
             "held_for_registration": True}
     lock = m8mobility.registration_command_lock(scanner)
@@ -1693,12 +1694,12 @@ def _collect_due_commands(scanner: str, limit: int, server_now_str: str) -> Dict
     try:
         if m8mobility.registration_blocks_commands(scanner):
             return held
-        return _collect_due_commands_registered(scanner, limit, server_now_str)
+        return _collect_due_commands_registered(scanner, limit, server_now_str, timed=timed)
     finally:
         lock.release()
 
 
-def _collect_due_commands_registered(scanner: str, limit: int, server_now_str: str) -> Dict[str, Any]:
+def _collect_due_commands_registered(scanner: str, limit: int, server_now_str: str, *, timed=False) -> Dict[str, Any]:
     server_now = utility.parse_local_dt(server_now_str)
     raw = config.r.xrange(config.key_cmd_stream(scanner), count=5000)
 
@@ -1721,7 +1722,10 @@ def _collect_due_commands_registered(scanner: str, limit: int, server_now_str: s
             skipped_bad_time += 1
             continue
 
-        if exec_at > server_now:
+        early = (timed and fields.get("action") == "traffic.session.start"
+                 and fields.get("traffic_execution_id") and fields.get("traffic_target_epoch")
+                 and (exec_at - server_now).total_seconds() <= config.TRAFFIC_ADVANCE_SEC)
+        if exec_at > server_now and not early:
             skipped_not_due += 1
             continue
 
@@ -2109,9 +2113,11 @@ def cmd_poll(
 
     # Keep traffic failures isolated from mobility/status processing. Only
     # records durably accepted by the traffic ingest helper are acknowledged.
-    from m7TrafficRemote import ingest_records
-    traffic_ack_ids, traffic_rejections = ingest_records(scanner, req.traffic_records)
-    collected = _collect_due_commands(scanner=scanner, limit=limit, server_now_str=server_now_str)
+    from m7TrafficRemote import ingest_records, advertise
+    timed = getattr(req, "traffic_timing_v1", False) is True
+    advertise(scanner, timed)
+    traffic_ack_ids, traffic_rejections = ingest_records(scanner, req.traffic_records, received_epoch=received)
+    collected = _collect_due_commands(scanner=scanner, limit=limit, server_now_str=server_now_str, timed=timed)
     try:
         scan_channels = _scan_channels(server_now_str)
     except Exception:

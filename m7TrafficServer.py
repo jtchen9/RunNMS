@@ -253,6 +253,9 @@ class Pool:
                     try:
                         cmd = [str(config.TRAFFIC_LOCAL_IPERF3_BIN), '-s', '-B', host, '-p', str(port),
                                '-i', '60', '--json-stream', '--json-stream-full', '--forceflush']
+                        if (getattr(config, 'TRAFFIC_UDP_VALIDATION', False)
+                                and port in config.TRAFFIC_VALIDATION_PORTS):
+                            cmd = cmd[:6] + ['-i', '10', '-J', '--forceflush']
                         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                                 creationflags=_NO_WINDOW, close_fds=True)
                         self.job.attach(proc)

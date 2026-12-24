@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import time
 
 import config
 import utility
@@ -14,6 +15,43 @@ def _key(kind, value=''):
 def remote_enabled(scanner):
     return (bool(getattr(config, 'TRAFFIC_LOCAL_SERVER_ENABLED', False)) or
             bool(str(getattr(config, 'TRAFFIC_SERVER_HOST', '')).strip())) and scanner in getattr(config, 'TRAFFIC_REMOTE_SCANNERS', [])
+
+
+def advertise(scanner, timed):
+    key = _key('timing_v1', scanner)
+    if timed:
+        config.r.set(key, '1', ex=45)
+    else:
+        config.r.delete(key)
+
+
+def supports_schedule(scanner):
+    return bool(getattr(config, 'TRAFFIC_ADVANCE_SEC', 0) and remote_enabled(scanner)
+                and config.r.exists(_key('timing_v1', scanner)))
+
+
+def launch_allowed(scanner, execution):
+    from tools.preparation.nms_preparation_gate import row_allowed
+    ctx = json.loads(config.r.get(_key('execution', execution)) or '{}')
+    if ctx.get('scanner') != scanner or not ctx.get('target_epoch'):
+        return False
+    active = json.loads(config.r.get(config.key_traffic_temp_running(scanner, ctx['session_id'])) or '{}')
+    if active.get('execution_id') != execution or active.get('cancelled'):
+        return False
+    if not row_allowed(scanner, {'action': 'traffic.session.start'}):
+        return False
+    uid = ctx.get('registration_uid')
+    if uid and not any(row.get('registration_uid') == uid for _, row in
+                       config.r.xrange(config.KEY_EXPERIMENT_REGISTRY)):
+        return False
+    # A stop may still be awaiting the one-second scheduler tick.
+    now = utility.local_ts()
+    for _, row in config.r.xrange(config.KEY_TRAFFIC_CMD_STREAM, count=5000):
+        if (row.get('scanner') == scanner and row.get('action') == 'traffic.session.stop'
+                and row.get('execute_at', '') <= now
+                and json.loads(row['args_json']).get('session_id') == ctx['session_id']):
+            return False
+    return True
 
 
 def has_remote_session(scanner, fields):
@@ -40,7 +78,20 @@ end
 local id = redis.call('XADD', KEYS[2], '*', unpack(ARGV, 4))
 redis.call('SET', KEYS[3], id)
 if ARGV[2] ~= '' then redis.call('SET', KEYS[4], ARGV[2]) end
-if ARGV[3] ~= '' then redis.call('SET', KEYS[5], ARGV[3]) end
+if ARGV[3] ~= '' then
+    redis.call('SET', KEYS[5], ARGV[3], 'EX', 172800)
+else
+    local current = redis.call('GET', KEYS[5])
+    if current then
+        local state = cjson.decode(current)
+        for i=4,#ARGV,2 do
+            if ARGV[i]=='traffic_execution_id' and ARGV[i+1]==state.execution_id then
+                state.cancelled = true
+                redis.call('SET', KEYS[5], cjson.encode(state), 'EX', 172800)
+            end
+        end
+    end
+end
 redis.call('XDEL', KEYS[1], ARGV[1])
 return id
 '''
@@ -55,10 +106,15 @@ def dispatch_due(xid, fields):
         raise ValueError('session_id missing')
     running_key = config.key_traffic_temp_running(scanner, session)
     context_json = active_json = ''
+    schedule = {}
     if action == 'traffic.session.start':
+        validation = (getattr(config, 'TRAFFIC_UDP_VALIDATION', False)
+                      and str(args.get('protocol', '')).lower() == 'udp')
         if getattr(config, 'TRAFFIC_LOCAL_SERVER_ENABLED', False):
             from m7TrafficServer import pool
             host, ports = pool.endpoint()
+            if getattr(config, 'TRAFFIC_UDP_VALIDATION', False):
+                ports = [p for p in ports if (p in config.TRAFFIC_VALIDATION_PORTS) == validation]
         else:
             host = str(config.TRAFFIC_SERVER_HOST).strip()
             ports = list(getattr(config, 'TRAFFIC_SERVER_PORTS', []))
@@ -75,6 +131,15 @@ def dispatch_due(xid, fields):
                    'lab_id': fields.get('lab_id', ''), 'experiment_id': fields.get('experiment_id', ''),
                    'experiment_session_id': fields.get('session_id', ''),
                    'args': args, 'created_at': utility.local_ts()}
+        if (getattr(config, 'TRAFFIC_ADVANCE_SEC', 0) and (fields.get('registration_uid') or
+                fields.get('created_at') and fields['execute_at'] > fields['created_at'])):
+            target = utility.parse_local_dt(fields['execute_at']).timestamp()
+            context.update(target_epoch=target, registration_uid=fields.get('registration_uid', ''))
+            schedule.update(traffic_target_epoch=str(target),
+                            traffic_grace_sec=str(config.TRAFFIC_LATE_SEC))
+        if validation:
+            schedule['udp_validation'] = '1'
+            context['validation'] = True
         context_json = json.dumps(context)
         active_json = json.dumps({'remote': True, 'execution_id': execution})
     elif action == 'traffic.session.stop':
@@ -101,6 +166,7 @@ def dispatch_due(xid, fields):
                 'args_json': json.dumps(args), 'traffic_execution_id': execution,
                 'lab_id': fields.get('lab_id', ''), 'experiment_id': fields.get('experiment_id', ''),
                 'session_id': fields.get('session_id', '')}
+    delivery.update(schedule)
     flat = [str(v) for pair in delivery.items() for v in pair]
     config.r.eval(_HANDOFF, 5, config.KEY_TRAFFIC_CMD_STREAM, config.key_cmd_stream(scanner),
                   _key('handoff', xid), _key('execution', execution), running_key,
@@ -136,7 +202,27 @@ return 1
 '''
 
 
-def ingest_records(scanner, records):
+def _validation_raw(record, values):
+    """Preserve a full local result, bound only the validation stream projection."""
+    raw = record.get('raw', {})
+    compact = lambda obj: json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
+    # Allow for session metadata, other wrapper fields and experiment envelope.
+    budget = config.UPLOAD_BATCH_MAX_BYTES - 12000 - len(compact(values).encode())
+    if len(compact(raw).encode()) <= budget:
+        return compact(raw)
+    # Multi-stream iperf JSON repeats stream and sum data. Use the receiver
+    # measurements, not sender estimates. No backfilling a missing tail.
+    result = {'validation_projection': 'udp_receiver_10s',
+              'receiver': record.get('udp_receiver') or {'available': False},
+              'error': raw.get('error'), 'end': raw.get('end', {})}
+    if len(compact(result).encode()) > budget:
+        result.pop('end')
+    if len(compact(result).encode()) > budget:
+        raise ValueError('UDP receiver evidence exceeds validation budget; retained on robot')
+    return compact(result)
+
+
+def ingest_records(scanner, records, *, received_epoch=None):
     """ACK only after atomic storage. Repeated IDs are safe after a lost reply.
 
     Unknown old/manual records are explicitly rejected for local quarantine,
@@ -183,15 +269,25 @@ def ingest_records(scanner, records):
             for name in ('wifi_start', 'wifi_end'):
                 if isinstance(record.get(name), dict):
                     values[name + '_json'] = json.dumps(record[name])
+            timing = dict(record.get('traffic_timing') or {})
+            timing['nms_received_epoch'] = time.time() if received_epoch is None else received_epoch
+            values['traffic_timing_json'] = json.dumps(timing, allow_nan=False)
             if kind == 'result':
-                values['raw_json'] = json.dumps(record.get('raw', {}), ensure_ascii=False)
+                if context.get('validation'):
+                    values['raw_json'] = _validation_raw(record, values)
+                    # Store the full source per execution, even after another result
+                    # replaces the latest snapshot. Do not ACK if this write fails.
+                    config.r.set(_key('validation', execution), json.dumps(record),
+                                 ex=config.TRAFFIC_TEMP_TTL_SEC, nx=True)
+                else:
+                    values['raw_json'] = json.dumps(record.get('raw', {}), ensure_ascii=False)
             else:
                 if record.get('action') not in ('traffic.session.start', 'traffic.session.stop'):
                     raise ValueError('unsupported traffic event action')
                 values['action'] = record['action']
             flat = [str(v) for pair in values.items() for v in pair]
             target = config.KEY_TRAFFIC_RESULT_STREAM if kind == 'result' else config.KEY_TRAFFIC_EVENT_STREAM
-            snapshot = {**record, 'lab_id': context['lab_id'], 'experiment_id': context['experiment_id'],
+            snapshot = {**record, 'traffic_timing': timing, 'lab_id': context['lab_id'], 'experiment_id': context['experiment_id'],
                         'experiment_session_id': context['experiment_session_id']}
             config.r.eval(_ACCEPT, 5, _key('accepted', scanner + ':' + record_id), target,
                           config.KEY_TRAFFIC_EVENT_TEMP_STREAM,

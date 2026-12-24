@@ -50,6 +50,16 @@ class PoolTests(unittest.TestCase):
         self.owners={(self.host,p):e[0].pid for p,e in self.pool.processes.items()};self.pool.tick()
         host,ports=self.pool.endpoint();self.assertEqual(host,self.host);self.assertEqual(ports,list(range(5200,5240)))
         self.assertEqual(len(self.pool.job.attached),40)
+    def test_validation_ports_keep_ordinary_listeners_unchanged(self):
+        with patch.dict(vars(CFG), TRAFFIC_UDP_VALIDATION=True, TRAFFIC_VALIDATION_PORTS=[5239]):
+            self.ready()
+            normal = self.pool.processes[5200][0].args
+            receiver = self.pool.processes[5239][0].args
+            self.assertEqual(normal[normal.index('-i')+1], '60')
+            self.assertEqual(receiver[receiver.index('-i')+1], '10')
+            self.assertIn('-J', receiver)
+            self.assertNotIn('--json-stream', receiver)
+
     def test_manual_server_not_adopted_or_killed(self):
         self.owners={(self.host,5201):999};self.pool.tick()
         self.assertNotIn(5201,self.pool.processes);self.assertIn('occupied',self.pool.errors['5201'])

@@ -266,6 +266,13 @@ TRAFFIC_EVENT_MAXLEN: int = 20000
 TRAFFIC_RESULT_MAXLEN: int = 20000
 
 # Traffic worker loop
+# Robot-client timing. Keep exact execute_at (Taiwan clock); never round a script.
+TRAFFIC_ADVANCE_SEC = 25  # two normal poll opportunities; zero disables scheduling
+TRAFFIC_LATE_SEC = 2.0    # no new process after this grace period
+TRAFFIC_UDP_VALIDATION = False  # enable for validation runs, restart NMS
+# Dedicated managed listeners: -J allows retrieval of the server receiver JSON.
+# Only reserved while validation is enabled. Leave other servers unchanged.
+TRAFFIC_VALIDATION_PORTS = list(range(5230, 5240))
 TRAFFIC_LOOP_EVERY_SEC: int = 1
 TRAFFIC_LOOP_BATCH_LIMIT: int = 50
 

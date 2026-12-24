@@ -1,5 +1,7 @@
 """Redis/Lua integration tests; requires fakeredis[lua], no running NMS."""
 import ast
+import threading
+import time
 from datetime import datetime
 import importlib.util
 import json
@@ -124,7 +126,11 @@ class RemoteTrafficTests(unittest.TestCase):
         ns = dict(config=self.config, utility=self.utility, json=json,
                   m1Registry=types.SimpleNamespace(require_whitelisted=lambda x: None),
                   _finalize_due_experiments_from_poll=lambda x: {})
-        functions('m4Commands.py', ['_collect_due_commands', 'cmd_poll'], ns)
+        ns.update(time=time, row_allowed=lambda *a: True, ingest_workload=lambda *a: {},
+                  m8mobility=types.SimpleNamespace(registration_command_lock=lambda s: threading.Lock(),
+                                                  registration_blocks_commands=lambda s: False))
+        functions('m4Commands.py', ['_collect_due_commands', '_collect_due_commands_registered',
+                                    '_status_fields', 'cmd_poll'], ns)
         request = types.SimpleNamespace(client=None)
         req = types.SimpleNamespace(limit=20, av_streaming=None, av_detail=None, boot_id=None,
                                     status_report={}, mobility_report=None, traffic_records=[self.record(delivery)])
@@ -143,6 +149,41 @@ class RemoteTrafficTests(unittest.TestCase):
         self.assertFalse(reports[0]['iperf_reverse'])
         self.assertEqual(reports[0]['raw']['start']['test_start']['reverse'], 0)
         self.assertEqual(reports[0]['experiment_id'], 'Test')
+    def test_early_start_needs_capability_and_stop_revokes(self):
+        c = self.config
+        c.TRAFFIC_ADVANCE_SEC, c.TRAFFIC_LATE_SEC, c.TRAFFIC_LOOP_BATCH_LIMIT = 25, 2, 50
+        now = self.utility.local_ts()
+        fields = dict(scanner='echo', action='traffic.session.start', created_at=now,
+                      execute_at='2026-10-27-09:30:20', args_json=json.dumps({'session_id':'S1'}))
+        xid = c.r.xadd(c.KEY_TRAFFIC_CMD_STREAM, fields)
+        ns = dict(config=c, utility=self.utility, row_allowed=lambda *args: True)
+        functions('m7Traffic.py', ['_collect_due_traffic_commands'], ns)
+        functions('m4Commands.py', ['_collect_due_commands_registered'], ns)
+        with patch.dict(sys.modules, {'m7TrafficRemote': self.remote}):
+            due = ns['_collect_due_traffic_commands']
+            self.assertFalse(due(now))
+            self.remote.advertise('echo', True)
+            self.assertEqual(due(now)[0][0], xid)
+        self.remote.dispatch_due(xid, fields)
+        poll = ns['_collect_due_commands_registered']
+        self.assertFalse(poll('echo', 20, now)['commands'])
+        start = poll('echo', 20, now, timed=True)['commands'][0][1]
+        self.assertEqual(float(start['traffic_target_epoch']),
+                         self.utility.parse_local_dt(fields['execute_at']).timestamp())
+        self.dispatch(action='traffic.session.stop')
+        self.assertTrue(json.loads(c.r.get(c.key_traffic_temp_running('echo', 'S1')))['cancelled'])
+
+    def test_validation_20_minutes_preserves_receiver_tail(self):
+        self.config.UPLOAD_BATCH_MAX_BYTES = 100000
+        intervals = [dict(start=i*10, end=i*10+10, bytes=12500000, jitter_ms=0.123456,
+                          lost_packets=i, packets=10000) for i in range(120)]
+        record = dict(udp_receiver={'intervals':intervals},
+                      raw={'server_output_json':{'intervals':intervals}, 'other':'x'*100000})
+        compact = self.remote._validation_raw(record, {})
+        self.assertLess(len(compact.encode()), 88000)
+        self.assertEqual(json.loads(compact)['receiver']['intervals'], intervals)
+        self.assertEqual(len(record['raw']['other']), 100000)
+
     def test_opt_in_only_selected_robot(self):
         self.assertTrue(self.remote.remote_enabled('echo'))
         self.assertFalse(self.remote.remote_enabled('bravo'))

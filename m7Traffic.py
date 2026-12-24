@@ -427,6 +427,15 @@ def traffic_remote_result(scanner: str) -> Dict[str, Any]:
     return {"scanner": scanner, "result": latest_result(scanner)}
 
 
+@router.get("/traffic/_launch/{scanner}/{execution}", tags=["7 iperf3 Traffic"])
+@serialized
+def traffic_launch_check(scanner: str, execution: str):
+    """Final check from the armed robot. Does not consume a command."""
+    from m7TrafficRemote import launch_allowed
+    m1Registry.require_whitelisted(scanner)
+    return {"allowed": launch_allowed(scanner, execution)}
+
+
 @router.get("/traffic/_list", tags=["7 iperf3 Traffic"])
 def traffic_list(limit: int = Query(200, ge=1, le=2000)) -> Dict[str, Any]:
     rows = config.r.xrange(config.KEY_TRAFFIC_CMD_STREAM, count=limit)
@@ -599,7 +608,13 @@ def _collect_due_traffic_commands(server_now_str: str):
             continue
 
         if exec_at > server_now:
-            continue
+            lead = config.TRAFFIC_ADVANCE_SEC
+            if (fields.get("action") != "traffic.session.start"
+                    or (exec_at - server_now).total_seconds() > lead):
+                continue
+            from m7TrafficRemote import supports_schedule
+            if not supports_schedule(fields.get("scanner", "")):
+                continue
 
         f2 = dict(fields)
         f2["cmd_id"] = xid
@@ -809,8 +824,11 @@ def _execute_due_command(xid: str, fields: Dict[str, str]) -> None:
     scanner = (fields.get("scanner") or "").strip()
     action = (fields.get("action") or "").strip()
 
-    from m7TrafficRemote import remote_enabled, dispatch_due, has_remote_session
+    from m7TrafficRemote import remote_enabled, dispatch_due, has_remote_session, supports_schedule
+    if fields["execute_at"] > utility.local_ts() and not supports_schedule(scanner):
+        return
     if remote_enabled(scanner) or (action == "traffic.session.stop" and has_remote_session(scanner, fields)):
+        # Never pass a future command to the legacy NMS-side client.
         dispatch_due(xid, fields)
         return
 
