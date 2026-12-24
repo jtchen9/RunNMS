@@ -41,7 +41,8 @@ def merge_monitor_records(records):
         grouped.setdefault(key, []).append(record)
     for key, pieces in grouped.items():
         first = pieces[0]
-        parts, expected = {}, first[3]['monitor_report'].get('parts', 1)
+        parts, part_locations = {}, {}
+        expected = first[3]['monitor_report'].get('parts', 1)
         for record in pieces:
             item = record[3]
             meta = item['monitor_report']
@@ -51,7 +52,11 @@ def merge_monitor_records(records):
             if number in parts and canonical(parts[number]['entries']) != canonical(item['entries']):
                 raise ValueError('Conflicting duplicate monitor part')
             parts[number] = item
+            part_locations[number] = (str(record[1]['measurement_id']), record[2])
         combined = {**first[3], 'entries': [r for n in sorted(parts) for r in parts[n]['entries']]}
+        combined['entry_source_locations'] = [
+            (*part_locations[n], i) for n in sorted(parts) for i in range(len(parts[n]['entries']))
+        ]
         combined['monitor_report'] = {**first[3]['monitor_report'],
             'source_parts': sorted(parts), 'source_measurement_ids': [r[1]['measurement_id'] for r in pieces]}
         if set(parts) != set(range(1, expected + 1)):
@@ -561,8 +566,13 @@ def export_dataset(cfg: Settings):
                     if status_frame and status_frame["snapshot"].get("nms_status", {}).get("experiment_stop_state", {}).get("stop"):
                         exclusions.append("experiment_stopped")
                     qualified = not exclusions
+                    # Full source items and entries are already in the embedded archive.
+                    # Keep their locators and the evidence needed to read the map directly.
                     metadata = {"source_archive": source_dir + "/dataset_source.zip", "source_measurement_id": batch["measurement_id"],
-                                "source_item_index": index, "source_item": item, "source_batch_time": batch.get("time_local"),
+                                "source_item_index": index, "source_batch_time": batch.get("time_local"),
+                                "source_report_id": monitor.get("report_id"),
+                                "capture_started_epoch": monitor.get("started_epoch"),
+                                "capture_completed_epoch": monitor.get("completed_epoch"),
                                 "source_session_uid": uid, "source_experiment_id": cfg.expected_experiment,
                                 "frame_time_local": f.get("time_local") if f else None,
                                 "frame_age_s": (when - ft).total_seconds() if ft else None,
@@ -589,10 +599,20 @@ def export_dataset(cfg: Settings):
                     for ap_id, band, radio_id, band_label in expected_radios:
                         ap, interface, radio_time = ap_context(frames, times, when, ap_id, band, cfg)
                         bssid = mac((interface or {}).get("bssid"))
-                        matches = [e for e in item["entries"] if bssid and mac(e.get("bssid")) == bssid]
+                        matches = [(i, entry) for i, entry in enumerate(item["entries"])
+                                   if bssid and mac(entry.get("bssid")) == bssid]
                         if len(matches) > 1:
                             raise ValueError(f"Multiple readings for {radio_id} within {scan_id}; sample identity must be resolved, not silently averaged")
-                        entry = matches[0] if matches else {}
+                        entry_index, entry = matches[0] if matches else (None, {})
+                        entry_source = None
+                        if entry_index is not None:
+                            locations = item.get("entry_source_locations")
+                            measurement_id, item_index, original_index = (
+                                locations[entry_index] if locations is not None
+                                else (str(batch["measurement_id"]), index, entry_index)
+                            )
+                            entry_source = {"measurement_id": measurement_id, "item_index": item_index,
+                                            "entry_index": original_index}
                         signal = numeric(entry.get("signal"))
                         observed = signal is not None
                         radio = interface or {}
@@ -617,7 +637,7 @@ def export_dataset(cfg: Settings):
                                "observation_status": "observed" if observed else "invalid",
                                "radio_metadata_source": "scan+ap_status" if interface else "unknown",
                                "radio_metadata_time": radio_time.isoformat() if radio_time else "",
-                               "observation_metadata_json": canonical({"source_entry": entry or None, "historical_ap_interface": interface,
+                               "observation_metadata_json": canonical({"source_entry_ref": entry_source,
                                    "absence_reason": "" if observed else ("invalid_signal" if entry else "expected_bssid_absent_scan_scope_unknown" if interface else "no_fresh_ap_bssid_mapping"),
                                    "mapping_policy": "exact historical AP.interfaces BSSID; no strongest-signal or BH fallback",
                                    "tx_power_mode_fallback": cfg.tx_power_mode})}
