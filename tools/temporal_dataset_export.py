@@ -1,189 +1,197 @@
-"""Temporal-only package export. Original counters are never prorated at clips."""
-import csv
-import hashlib
-import io
-import json
+"""Export synchronized temporal observations. No learning, capacity or risk model.
+
+AP field paths below belong only to fixture-ap-contract-v0. Replace this mapper
+when real firmware is agreed; dataset measurement semantics stay independent.
+"""
 from pathlib import Path
-import uuid
+from datetime import datetime
+import hashlib
+import json
 import tempfile
+import uuid
 import zipfile
 import temporal_dataset_core as core
 
-SCHEMA = 'autolab-temporal-dataset-v1'
-# Strip spatial observations even when embedded in traffic-related context.
-SPATIAL = {'location', 'pose', 'position', 'coordinates', 'heading_deg', 'x_m', 'y_m',
-           'z_m', 'rssi', 'rssi_dbm', 'signal', 'signal_avg', 'signal_dbm',
-           'signal_avg_dbm', 'scan_results', 'scan_by_robot', 'wifi_scan', 'bss', 'layout'}
+SCHEMA = 'autolab-temporal-dataset-v2'
+METADATA = ('dataset','clips','sources','quality','capabilities')
+STREAMS = dict(observations='observations.jsonl',radio_observations='radio_observations.jsonl',
+               topology='topology.jsonl',deliveries='deliveries.jsonl',records='records/source_records.jsonl',
+               validation_references='references/validation_references.jsonl')
+PEER_KEYS = ('device_id','label','peer_mac','interface_role','peer_type','interface','radio','link_id',
+             'freq_mhz','band','channel','channel_width_mhz','bssid','serving_ap','peer_ap')
 
 
-def temporal_only(obj):
-    if isinstance(obj, list): return [temporal_only(x) for x in obj]
-    if isinstance(obj, dict):
-        return {k: temporal_only(v) for k,v in obj.items()
-                if k.lower() not in SPATIAL and not k.lower().startswith(('rssi_', 'location_', 'pose_'))}
-    return obj
+def digest(obj):
+    return hashlib.sha256(core.canonical(obj).encode()).hexdigest()
 
 
-def canonical(obj):
-    return json.dumps(obj,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False)
+def write_package(path, data):
+    """Write atomically with deterministic ZIP metadata; never overwrite an output."""
+    path = Path(path)
+    if path.exists():
+        raise FileExistsError('Move the previous output before rebuilding: '+str(path))
+    members = {k+'.json':core.canonical(data[k]).encode() for k in METADATA}
+    members.update({member:''.join(core.canonical(x)+'\n' for x in data[k]).encode() for k,member in STREAMS.items()})
+    manifest = dict(schema_version=SCHEMA,files=[dict(path=n,bytes=len(v),sha256=hashlib.sha256(v).hexdigest()) for n,v in sorted(members.items())])
+    members['manifest.json'] = core.canonical(manifest).encode()
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        stage = Path(temp)/'dataset.zip'
+        with zipfile.ZipFile(stage,'w',compression=zipfile.ZIP_DEFLATED) as z:
+            for name,value in sorted(members.items()):
+                info=zipfile.ZipInfo(name,date_time=(2026,1,1,0,0,0));info.compress_type=zipfile.ZIP_DEFLATED
+                z.writestr(info,value)
+        # Exclusive create protects an existing artifact even if another writer races.
+        with path.open('xb') as target:
+            target.write(stage.read_bytes())
+    return manifest
 
 
-def offset(src, timestamp, fmt=None):
-    return (core.parse_time(timestamp,fmt)-src.origin).total_seconds()
-
-
-def identity(src):
-    snap = src.session.get('device_identity_snapshot') or src.archive.get('device_identity_snapshot') or {}
-    return temporal_only(snap)
-
-
-def peer_identity(snapshot, mac):
-    table=snapshot.get('device_identity',{}) if snapshot.get('available') else {}
-    for robot, entry in table.get('robots',{}).items():
-        for role, iface in entry.get('interfaces',{}).items():
-            if str(iface.get('mac','')).lower()==str(mac).lower():
-                return dict(device_id=robot,label=entry.get('label',robot),interface_role=role)
-    return dict(device_id=None,label=mac,interface_role='unknown')
+def build_data(sources, clips):
+    out={k:[] for k in (*METADATA,*STREAMS)};out['clips']=clips
+    records={};first=next(iter(sources.values())); refid={}
+    def record(s,kind,key,payload):
+        rid=kind+'_'+digest([s.session_id,s.sha256,key])[:24]
+        row=dict(record_id=rid,kind=kind,session_id=s.session_id,session_uid=s.session_uid,
+                 synthetic=kind!='ancestor_ap',data=payload)
+        core.require(rid not in records or records[rid]==row,'Conflicting source record')
+        records[rid]=row
+        return rid
+    for s in sources.values():
+        for r in s.reports+s.statuses:
+            refid[s.session_id,r['report_id']]=record(s,'ap' if r['kind']=='traffic_minute' else 'status',r['report_id'],r)
+        for r in s.original_records:
+            record(s,'ancestor_ap',r['record_id'],r)
+        out['sources'].append(dict(site_id=s.reports[0]['site_id'],experiment_id=s.reports[0]['experiment_id'],
+            session_id=s.session_id,session_uid=s.session_uid,source_origin=s.origin.isoformat(),
+            available_end_sec=s.available_end,source_zip_sha256=s.sha256,synthetic=True,
+            adapter=core.SOURCE_SCHEMA,device_identity_snapshot=s.identity,lineage=s.lineage,
+            source_metadata=s.meta))
+        out['capabilities'].append(dict(session_id=s.session_id,adapter=core.SOURCE_SCHEMA,
+            status='synthetic_assumptions_pending_feasibility',assumptions=s.assumptions,
+            note='Actual support is determined per metric/record, never by version alone. No real firmware capability is certified.'))
+        for kind,rows in s.references.items():
+            for index,row in enumerate(rows):
+                out['validation_references'].append(dict(reference_id=digest([s.session_id,kind,index]),
+                    session_id=s.session_id,kind=kind,learner_input=False,
+                    clock='original_experiment' if kind=='planned_commands' else 'fixture_source',data=row))
+    def base(s,c,r):
+        return dict(clip_id=c['clip_id'],session_id=s.session_id,session_uid=s.session_uid,
+            source_record_id=refid[s.session_id,r['report_id']],report_id=r['report_id'],ap_id=r['ap_id'],
+            boot_id=r['boot_id'],synthetic=True,assumption_ids=r['assumption_ids'])
+    def emit(s,c,r,stream,identity,w,metric_name,m,group,representation,extra=None):
+        a,b=core.window(w,s.origin);mapping=core.interval_mapping(a,b,c)
+        if mapping is None:return
+        core.require(isinstance(m,dict) and m.get('origin')=='synthetic','Missing synthetic measurement origin')
+        core.require('value' in m and 'quality' in m and 'unit' in m and 'population' in m,'Incomplete measurement semantics')
+        row=base(s,c,r)|identity|mapping
+        row.update(metric=metric_name,measurement=m,measurement_window=w,
+            elapsed_sec=w['elapsed_sec'],representation=representation,
+            accounting_group_id=digest([s.session_id,r['report_id'],group,metric_name]),
+            source_path=group,source_kind=identity.get('counting_point','radio'),
+            aggregation_rule='choose_native_bins_or_minute_total_never_both',
+            usable_for_learning=m['quality']=='valid' and m['value'] is not None and not mapping['truncated_start'] and not mapping['truncated_end'])
+        if extra:row.update(extra)
+        row['series_id']=digest([s.session_id,{k:row.get(k) for k in ('ap_id','peer_mac','radio','interface','link_id','freq_mhz','direction','category','metric','source_kind','representation')}])[:24]
+        row['observation_id']=digest([c['clip_id'],row['accounting_group_id'],a,b,representation])[:32]
+        out[stream].append(row)
+        if m['quality']!='valid' or mapping['truncated_start'] or mapping['truncated_end']:
+            out['quality'].append(dict(clip_id=c['clip_id'],observation_id=row['observation_id'],source_record_id=row['source_record_id'],
+                kind=m['quality'] if m['quality']!='valid' else 'clipped_window',dataset_start_sec=row['dataset_start_sec'],dataset_end_sec=row['dataset_end_sec']))
+    for c in clips:
+        s=sources[c['session_id']];used=set()
+        for r in s.reports:
+            a,b=core.window(r['window'],s.origin)
+            if not core.interval_mapping(a,b,c):continue
+            used.add(r['report_id'])
+            for pi,p in enumerate(r['peers']):
+                ident={k:p.get(k) for k in PEER_KEYS};ident['interface_role']=ident.get('interface_role') or 'unknown'
+                for ri,rec in enumerate(p['records']):
+                    ident2=ident|{k:rec[k] for k in ('category','direction','counting_point','classification_coverage')}
+                    group=f'peers/{pi}/records/{ri}'
+                    for binrow in rec['bins']:
+                        for name in ('bytes','packets'):
+                            if name in binrow:emit(s,c,r,'observations',ident2,binrow['window'],name,binrow[name],group,'native_bin')
+                    for name in ('bytes','packets'):
+                        if 'minute_'+name in rec:
+                            has_bins=any(name in x for x in rec['bins'])
+                            emit(s,c,r,'observations',ident2,rec['window'],name,rec['minute_'+name],group,
+                                 'minute_total' if has_bins else 'native_minute')
+                    if 'rx_transmissions' in rec:
+                        pair=rec['rx_transmissions'];pairid=digest([s.session_id,r['report_id'],group,'rx_pair'])
+                        for name in ('count','duration'):
+                            emit(s,c,r,'observations',ident2,pair['window'],'rx_ppdu_'+name,pair[name],group,'native_minute',
+                                dict(pair_id=pairid,population_match=pair['population_match']))
+            # Backhaul uses the same peer/direction/category semantics; a single-AP
+            # fixture has no link evidence. Reject silently omitted nonempty arrays.
+            core.require(not r['backhaul']['peers'],'Nonempty backhaul needs a confirmed fixture mapper; do not silently omit it')
+            for ri,radio in enumerate(r['radios']):
+                ident={k:radio.get(k) for k in ('radio','band','freq_mhz','channel','channel_width_mhz')}
+                ident.update(direction='radio',category=None,counting_point='radio_survey')
+                group=f'radios/{ri}/survey'
+                for binrow in radio['survey_bins']:
+                    for name in ('active_ms','busy_ms'):
+                        emit(s,c,r,'radio_observations',ident,binrow['window'],name,binrow[name],group,'native_bin')
+                for name,m in radio['survey_minute'].items():
+                    emit(s,c,r,'radio_observations',ident,radio['window'],name,m,group,
+                         'minute_total' if name in ('active_ms','busy_ms') else 'native_minute')
+                tx=radio['tx']; pairid=digest([s.session_id,r['report_id'],'radio_tx',ri])
+                for name in ('ppdus_tried_total','ppdu_duration_sum_us'):
+                    emit(s,c,r,'radio_observations',ident|dict(direction='ap_tx',counting_point='radio_firmware'),tx['window'],name,tx[name],f'radios/{ri}/tx','native_minute',dict(pair_id=pairid,population_match=tx['population_match']))
+                emit(s,c,r,'radio_observations',ident|dict(direction='ap_rx',counting_point='radio_firmware'),radio['rx']['window'],'ppdus',radio['rx']['ppdus'],f'radios/{ri}/rx','native_minute')
+        # Snapshots are points, not invented holds. Include nearest predecessor and
+        # successor for cut-boundary context, explicitly flagged outside the clip.
+        timed=sorted(((core.parse_time(r['observed_at'])-s.origin).total_seconds(),r) for r in s.statuses)
+        selected=[(t,r) for t,r in timed if c['source_start_sec']<=t<=c['source_end_sec']]
+        before=[x for x in timed if x[0]<c['source_start_sec']];after=[x for x in timed if x[0]>c['source_end_sec']]
+        selected=before[-1:]+selected+after[:1]
+        for t,r in selected:
+            core.require(abs(t-r['offset_sec'])<1e-6,'Status clock mismatch')
+            used.add(r['report_id'])
+            out['topology'].append(base(s,c,r)|dict(topology_id=digest([c['clip_id'],r['report_id']])[:32],source_offset_sec=t,
+                dataset_offset_sec=t-c['source_start_sec']+c['dataset_start_sec'],observed_at=r['observed_at'],
+                boundary_context=not c['source_start_sec']<=t<c['source_end_sec'],
+                interpretation='snapshot_only_no_assumed_hold',interfaces=r['interfaces'],associations=r['associations'],upstream=r['upstream']))
+        # Report coverage is separate from classification or an invalid counter.
+        for ap_id in sorted({r['ap_id'] for r in s.reports}):
+            spans=[]
+            for r in s.reports:
+                if r['ap_id']!=ap_id:continue
+                a,b=core.window(r['window'],s.origin)
+                mapping=core.interval_mapping(a,b,c)
+                if mapping:spans.append((mapping['dataset_start_sec'],mapping['dataset_end_sec']))
+            cursor=c['dataset_start_sec']
+            for a,b in sorted(spans):
+                if a>cursor:out['quality'].append(dict(clip_id=c['clip_id'],kind='ap_report_gap',ap_id=ap_id,dataset_start_sec=cursor,dataset_end_sec=a))
+                cursor=max(cursor,b)
+            if cursor<c['dataset_end_sec']:out['quality'].append(dict(clip_id=c['clip_id'],kind='ap_report_gap',ap_id=ap_id,dataset_start_sec=cursor,dataset_end_sec=c['dataset_end_sec']))
+        delivered={t['report_id'] for t in s.deliveries}
+        for rid in sorted(used-delivered):
+            out['quality'].append(dict(clip_id=c['clip_id'],kind='missing_delivery_trace',source_record_id=refid[s.session_id,rid]))
+        seen=set()
+        for t in s.deliveries:
+            if t['report_id'] not in used:continue
+            key=digest(t)
+            if key in seen:continue
+            seen.add(key)
+            out['deliveries'].append(dict(delivery_id=digest([c['clip_id'],key])[:32],clip_id=c['clip_id'],session_id=s.session_id,
+                source_record_id=refid[s.session_id,t['report_id']],report_id=t['report_id'],synthetic=True,
+                web_available_offset_sec=(core.parse_time(t['web_received_at'])-s.origin).total_seconds()-c['source_start_sec']+c['dataset_start_sec'],
+                data=t))
+    out['records']=list(records.values())
+    experiment=first.reports[0]['experiment_id'];site=first.reports[0]['site_id']
+    out['dataset']=dict(schema_version=SCHEMA,dataset_id=str(uuid.uuid5(uuid.NAMESPACE_URL,'autolab:temporal:v2:'+core.canonical([site,experiment]))),
+        site_id=site,experiment_id=experiment,synthetic=True,duration_sec=clips[-1]['dataset_end_sec'],time_unit='seconds',simulated_start=None,
+        counts={k:len(out[k]) for k in (*STREAMS,'quality')},
+        disclosure='Synthetic AP input for dataset and application development, not field evidence.',
+        learner_inputs=['observations','topology'],application_inputs=['observations','radio_observations','topology','deliveries'],
+        reference_policy='validation_references and ancestor_ap records must not repair or predict observed traffic',
+        unsupported=['backhaul fixture','confirmed firmware adapter','EDCA','TX data-only pair','transmit-chain power'])
+    return out
 
 
 def export_dataset(sources, clips, output):
-    output=Path(output)
-    if output.exists(): raise FileExistsError(f'Move the previous output ZIP before rerunning: {output}')
-    first=next(iter(sources.values()))
-    observations=[];results=[];events=[];commands=[];references={};quality=[];windows={}
-    def add(kind,src,key,data):
-        rid=kind+'_'+hashlib.sha256(canonical([src.manifest['site_id'],src.manifest['experiment_id'],src.manifest['session_uid'],key]).encode()).hexdigest()[:24]
-        clean=temporal_only(data)
-        if rid in references and references[rid]['data']!=clean:
-            raise ValueError(f'Conflicting repeated source record: {rid}')
-        references[rid]=dict(record_id=rid,kind=kind,session_id=src.session_id,
-                            session_uid=src.manifest['session_uid'],data=clean)
-        return rid
-    def timing(src,start,end,clip,fmt=None):
-        if not start or not end: return None
-        a,b=offset(src,start,fmt),offset(src,end,fmt)
-        return core.interval_mapping(a,b,clip)
-    for clip in clips:
-        src=sources[clip['session_id']];snap=identity(src);seen=set()
-        def provenance(mid,rid):
-            return dict(clip_id=clip['clip_id'],source_record_id=rid,measurement_id=mid,
-                        session_id=src.session_id,session_uid=src.manifest['session_uid'])
-        for measurement in src.measurements:
-            mid=measurement['measurement_id']
-            for ap in measurement['raw']['ap_traffic_reports']:
-                raw=ap.get('raw') or {}; apid=ap.get('ap_id') or raw.get('device_name')
-                mapped=timing(src,raw.get('time_start'),raw.get('time_end'),clip,raw.get('time_format'))
-                if not mapped:
-                    if not raw.get('time_start') or not raw.get('time_end'):
-                        raise ValueError(f'AP sampling timestamps missing: {mid}')
-                    continue
-                key=(apid,raw['time_start'],raw['time_end']);rid=add('ap',src,key,ap)
-                if rid in seen:continue
-                seen.add(rid)
-                windows.setdefault((clip['clip_id'],apid),[]).append((mapped['dataset_start_sec'],mapped['dataset_end_sec']))
-                if raw.get('format_version')!=2 or not isinstance(raw.get('peers'),list):
-                    raise ValueError(f'Unsupported AP format in {mid}; expected format_version=2 with peers')
-                for peer_index,peer in enumerate(raw['peers']):
-                    for record_index,record in enumerate(peer.get('records',[])):
-                        if 'category' not in record:continue
-                        observations.append(dict(**provenance(mid,rid),**mapped,
-                            observation_id=f"{clip['clip_id']}:{rid}:{peer_index}:{record_index}",
-                            ap_id=apid,peer_mac=peer.get('peer_mac'),peer_type=peer.get('peer_type'),
-                            **peer_identity(snap,peer.get('peer_mac')),
-                            interface=peer.get('interface'),radio=peer.get('radio'),link_id=peer.get('link_id'),
-                            freq_mhz=peer.get('freq_mhz'),direction=record.get('direction'),category=record.get('category'),
-                            counter_reset=bool(peer.get('counter_reset')),
-                            reported_interval_sec=raw.get('interval_s'),
-                            measurements=temporal_only({k:v for k,v in record.items() if k not in {'direction','category'}})))
-                    if peer.get('counter_reset'):
-                        quality.append(dict(**provenance(mid,rid),kind='peer_counter_reset',peer_mac=peer.get('peer_mac'),**mapped))
-                for radio in raw.get('radios',[]):
-                    if radio.get('counter_reset'):
-                        quality.append(dict(**provenance(mid,rid),kind='radio_counter_reset',radio=radio.get('radio'),**mapped))
-            for session in measurement['raw']['iperf3_sessions']:
-                start,end=session.get('started_at'),session.get('completion_time')
-                mapped=timing(src,start,end,clip,session.get('time_format'))
-                unknown=not start or not end
-                if mapped is None:
-                    # Keep failed/untimed results at their recorded report time, explicitly flagged.
-                    stamp=end or start or measurement.get('time_local')
-                    t=offset(src,stamp,session.get('time_format'))
-                    if start and end and offset(src,end)>offset(src,start):continue
-                    if not clip['source_start_sec']<=t<clip['source_end_sec']:continue
-                    mapped=dict(source_offset_sec=t,dataset_offset_sec=t-clip['source_start_sec']+clip['dataset_start_sec'],timing_unknown=unknown)
-                key=(session.get('scanner'),session.get('execution_id') or session.get('session_id'),start,end)
-                rid=add('iperf3',src,key,session)
-                if rid in seen:continue
-                seen.add(rid)
-                results.append(dict(**provenance(mid,rid),**mapped,traffic_session_id=session.get('session_id'),
-                                    robot_id=session.get('scanner'),status=session.get('status')))
-                if unknown or session.get('status')!='ok':
-                    quality.append(dict(**provenance(mid,rid),kind='traffic_result_issue',status=session.get('status'),timing_unknown=unknown))
-        for ev in src.traffic_events:
-            t=offset(src,ev['time_local'],ev.get('time_format'))
-            if not clip['source_start_sec']<=t<clip['source_end_sec']:continue
-            rid=add('event',src,ev['event_id'],ev)
-            if rid in seen:continue
-            seen.add(rid)
-            events.append(dict(clip_id=clip['clip_id'],source_record_id=rid,source_offset_sec=t,
-                               dataset_offset_sec=t-clip['source_start_sec']+clip['dataset_start_sec']))
-        for row_number,row in enumerate(csv.DictReader(io.StringIO(src.command_csv.decode('utf-8-sig'))),2):
-            if row.get('category')!='traffic':continue
-            t=float(row['t_offset_sec']);args=json.loads(row.get('args_json') or '{}')
-            duration=float(args.get('duration_sec',0))
-            mapped=core.interval_mapping(t,t+duration,clip) if duration>0 else None
-            if not mapped and not clip['source_start_sec']<=t<clip['source_end_sec']:continue
-            commands.append(dict(clip_id=clip['clip_id'],session_id=src.session_id,source_row=row_number,
-                scanner=row.get('scanner'),action=row.get('action'),args=temporal_only(args),
-                source_offset_sec=t,dataset_offset_sec=t-clip['source_start_sec']+clip['dataset_start_sec'],
-                overlap=mapped))
-    # No synthetic zero rows. Gaps include uncovered leading/trailing clip portions.
-    all_aps={apid for _,apid in windows}
-    for clip in clips:
-        for apid in sorted(all_aps):
-            cursor=clip['dataset_start_sec']
-            for a,b in sorted(windows.get((clip['clip_id'],apid),[])):
-                if a>cursor:quality.append(dict(kind='ap_coverage_gap',clip_id=clip['clip_id'],ap_id=apid,start_sec=cursor,end_sec=a))
-                if a<cursor:quality.append(dict(kind='overlapping_ap_windows',clip_id=clip['clip_id'],ap_id=apid,start_sec=a,end_sec=min(cursor,b)))
-                cursor=max(cursor,b)
-            if cursor<clip['dataset_end_sec']:quality.append(dict(kind='ap_coverage_gap',clip_id=clip['clip_id'],ap_id=apid,start_sec=cursor,end_sec=clip['dataset_end_sec']))
-    counts=dict(ap_reports=sum(r['kind']=='ap' for r in references.values()),
-                iperf3_results=sum(r['kind']=='iperf3' for r in references.values()),
-                traffic_events=sum(r['kind']=='event' for r in references.values()),
-                observations=len(observations),planned_traffic_commands=len(commands),quality_flags=len(quality))
-    source_info=[]
-    for src in sources.values():
-        source_info.append(dict(site_id=src.manifest['site_id'],experiment_id=src.manifest['experiment_id'],
-            session_id=src.session_id,session_uid=src.manifest['session_uid'],source_zip_sha256=src.sha256,
-            source_origin=src.session['start_at'],planned_duration_sec=src.planned_duration,
-            available_end_sec=src.available_end,partial=bool(src.archive.get('partial')),device_identity_snapshot=identity(src)))
-    data={
-        'dataset.json':dict(schema_version=SCHEMA,dataset_id=str(uuid.uuid5(uuid.NAMESPACE_URL, 'autolab:temporal:'+canonical([first.manifest['site_id'],first.manifest['experiment_id']]))),site_id=first.manifest['site_id'],experiment_id=first.manifest['experiment_id'],
-            duration_sec=clips[-1]['dataset_end_sec'],counts=counts,time_unit='seconds',simulated_start=None,
-            disclosure='Recorded AP observations and traffic-session references; traffic generation type is described by the source experiment.',
-            clip_boundary_policy='Do not learn cross-clip intervals by default',
-            counter_policy='Original counters cover source intervals, not clipped overlap; no prorating or ALL/category summation'),
-        'clips.json':clips,'sources.json':source_info,'quality.json':quality,
-        'observations.jsonl':observations,'references/iperf3_results.jsonl':results,
-        'references/traffic_events.jsonl':events,'references/planned_commands.jsonl':commands,
-        'records/temporal_records.jsonl':list(references.values())}
-    contents={}
-    for name,obj in data.items():
-        contents[name]=(('\n'.join(canonical(x) for x in obj)+'\n') if name.endswith('.jsonl') else json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode('utf-8')
-    manifest=dict(schema_version=SCHEMA,files=[dict(path=n,bytes=len(b),sha256=hashlib.sha256(b).hexdigest()) for n,b in sorted(contents.items())])
-    output.parent.mkdir(parents=True,exist_ok=True)
-    # Build privately; never leave a half-written package at the requested path.
-    with tempfile.TemporaryFile() as temp:
-        with zipfile.ZipFile(temp,'w',compression=zipfile.ZIP_DEFLATED) as z:
-            for name,b in contents.items():z.writestr(name,b)
-            z.writestr('manifest.json',json.dumps(manifest,indent=2))
-        temp.seek(0)
-        created=False
-        try:
-            with output.open('xb') as f:
-                created=True
-                for chunk in iter(lambda:temp.read(1024*1024),b''):f.write(chunk)
-        except Exception:
-            if created:output.unlink(missing_ok=True)
-            raise
-    return dict(output_zip=str(output),duration_sec=clips[-1]['dataset_end_sec'],counts=counts)
+    data=build_data(sources,clips)
+    write_package(output,data)
+    return dict(output_zip=str(output),dataset_id=data['dataset']['dataset_id'],duration_sec=data['dataset']['duration_sec'],
+                synthetic=True,schema_version=SCHEMA,counts=data['dataset']['counts'])
