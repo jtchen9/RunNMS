@@ -1,4 +1,5 @@
 """Local maintenance history. The preparation gate serializes writers in one NMS."""
+from threading import RLock
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,36 @@ from tempfile import NamedTemporaryFile
 HISTORY = Path(__file__).with_name("robot_maintenance.json")
 
 
+# All maintenance file writers share the single NMS process.
+history_lock = RLock()
+
+
+def read_history():
+    return json.loads(HISTORY.read_text(encoding="utf-8-sig"))
+
+
+def record_end(uid, stamp, reason, robots=None):
+    if not uid:
+        return
+    with history_lock:
+        data = read_history()
+        run = data.setdefault("workload_runs", {}).setdefault(uid, {})
+        stops = run.setdefault("stops", {})
+        for name in (["*"] if robots is None else robots):
+            stops.setdefault(name, dict(at=stamp, reason=reason))
+        # Preserve the end snapshot even if a final cumulative report arrives later.
+        for name, row in run.get("robots", {}).items():
+            if robots is None or name in robots:
+                row.setdefault("at_stop", row["accumulated"])
+        save_history(data)
+
+
 def record_failure(snapshot, scanner, stop, fallback):
+    with history_lock:
+        _record_failure(snapshot, scanner, stop, fallback)
+
+
+def _record_failure(snapshot, scanner, stop, fallback):
     if stop.get("kind") != "failure":
         return
     import config
@@ -28,6 +58,10 @@ def record_failure(snapshot, scanner, stop, fallback):
         except Exception:
             event["workload_at_stop"][part] = None
     events.append(event)
+    save_history(data)
+
+
+def save_history(data):
     tmp = None
     try:
         with NamedTemporaryFile(mode="w", dir=HISTORY.parent, encoding="utf-8",

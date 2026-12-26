@@ -9,7 +9,7 @@ from redis.exceptions import WatchError
 import config
 import utility
 
-TTL = 7 * 86400
+TTL = 48 * 60 * 60
 FIELDS = ("forward_m", "backward_m", "cw_deg", "ccw_deg", "turn_motor_sec",
           "move_motor_sec", "turn_count", "move_count", "bump_in2out_count",
           "bump_out2in_count", "correction_count", "turn_failure_count",
@@ -48,6 +48,12 @@ def tag(pipe, scanner, state_key, correction):
 
 
 def _apply(scanner, item):
+    from tools.maintenance import mobility_history as history
+    with history.history_lock:
+        return _save_report(scanner, item, history)
+
+
+def _save_report(scanner, item, history):
     uid, seq, totals = item["registration_uid"], item["sequence"], item["totals"]
     if not re.fullmatch("[0-9a-f]{32}", uid) or type(seq) is not int or seq <= 0:
         raise ValueError("Invalid registration or sequence")
@@ -68,25 +74,37 @@ def _apply(scanner, item):
                 return None  # Never recreate an expired cursor from a late report.
             if seq <= int(old.get("sequence", 0)):
                 return [uid, seq]
-            previous = json.loads(old.get("totals", "{}"))
-            delta = {f: round(totals[f] - previous.get(f, 0), 6) for f in FIELDS}
-            if min(delta.values()) < 0:
-                raise ValueError("Non-monotone workload")
-            now = utility.local_ts()
-            updates = {}
-            for component in components:
-                values = p.hgetall(component)
-                record = dict(started_at=values.get("started_at", now), last_updated_at=now)
-                for f, change in delta.items():
-                    if f.endswith("_count"):
-                        record[f] = int(values.get(f, 0)) + change
-                    else:
-                        record[f] = round(float(values.get(f, 0)) + change, 6)
-                updates[component] = record
+            data = history.read_history()
+            run = data.setdefault("workload_runs", {}).setdefault(uid, {})
+            run["experiment_id"] = old["experiment_id"]
+            row = run.setdefault("robots", {}).setdefault(scanner, {})
+            latest = data.setdefault("component_totals", {}).setdefault(scanner, {})
+            # The file can be ahead of Redis after a crash or WATCH retry.
+            saved_seq = row.get("sequence", 0)
+            if seq > saved_seq:
+                previous = row.get("totals", json.loads(old.get("totals", "{}")))
+                delta = {f: round(totals[f] - previous.get(f, 0), 6) for f in FIELDS}
+                if min(delta.values()) < 0:
+                    raise ValueError("Non-monotone workload")
+                now = utility.local_ts()
+                for part, component in zip(("motor", "wheel"), components):
+                    # Import existing counters on first use, then rely on the file.
+                    values = latest.get(part) or p.hgetall(component)
+                    record = dict(started_at=values.get("started_at", now), last_updated_at=now)
+                    for f, change in delta.items():
+                        if f.endswith("_count"):
+                            record[f] = int(values.get(f, 0)) + change
+                        else:
+                            record[f] = round(float(values.get(f, 0)) + change, 6)
+                    latest[part] = record
+                row.update(sequence=seq, totals=totals, last_updated_at=now, accumulated=latest)
+                history.save_history(data)
             p.multi()
-            for component, record in updates.items():
-                p.hset(component, mapping=record)
-            p.hset(key, mapping=dict(sequence=seq, totals=json.dumps(totals), last_updated_at=now))
+            for part, component in zip(("motor", "wheel"), components):
+                p.hset(component, mapping=latest[part])
+                p.expire(component, TTL)
+            p.hset(key, mapping=dict(sequence=row["sequence"], totals=json.dumps(row["totals"]),
+                                     last_updated_at=row["last_updated_at"]))
             p.expire(key, TTL)
             try:
                 p.execute()

@@ -132,6 +132,11 @@ def update_battery(body: Annotated[List[BatteryReading], Body(
 def record_end(uid, stamp, reason, robots=None):
     """Optional bookkeeping must never prevent cleanup or robot shutdown."""
     try:
+        from tools.maintenance.mobility_history import record_end as save_workload
+        save_workload(uid, stamp, reason, robots)
+    except Exception:
+        logger.exception("Could not record mechanical workload cutoff for %s", uid)
+    try:
         battery_store().mark_end(uid, stamp, reason, robots)
     except Exception:
         logger.exception("Could not record battery cutoff for %s", uid)
