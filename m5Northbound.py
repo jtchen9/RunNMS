@@ -273,8 +273,8 @@ def _post_upload_scan_batch(
         return False, f"payload too large: {len(body)} bytes; limit={cap}", 0, 0
 
     try:
-        config.r.set(config.KEY_NB_LAST_UPLOAD_PAYLOAD, json.dumps(payload, ensure_ascii=False))
-        config.r.expire(config.KEY_NB_LAST_UPLOAD_PAYLOAD, config.NB_DEBUG_TTL_SEC)
+        config.r.set(config.KEY_NB_LAST_UPLOAD_PAYLOAD, json.dumps(payload, ensure_ascii=False),
+                     ex=config.NB_DEBUG_TTL_SEC)
     except Exception:
         pass
 
@@ -1064,8 +1064,8 @@ def _post_report_status(snapshot: Dict[str, Any]) -> Tuple[bool, str, List[Dict[
     snapshot = startup_identity.attach(snapshot)
     _stamp_forward(snapshot)
     try:
-        config.r.set(config.KEY_NB_LAST_STATUS_PAYLOAD, json.dumps(snapshot, ensure_ascii=False))
-        config.r.expire(config.KEY_NB_LAST_STATUS_PAYLOAD, config.NB_DEBUG_TTL_SEC)
+        config.r.set(config.KEY_NB_LAST_STATUS_PAYLOAD, json.dumps(snapshot, ensure_ascii=False),
+                     ex=config.NB_DEBUG_TTL_SEC)
     except Exception:
         pass
 

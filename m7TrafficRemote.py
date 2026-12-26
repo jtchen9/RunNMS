@@ -5,6 +5,7 @@ import re
 import time
 
 import config
+from tools.redis_retention import HISTORY_SECONDS, STREAM_LUA
 import utility
 
 
@@ -62,7 +63,7 @@ def has_remote_session(scanner, fields):
 
 # Handoff must survive a worker retry or a lost Redis response without enqueueing
 # the same robot command twice. No application-level check-then-write race.
-_HANDOFF = '''
+_HANDOFF = 'local ttl = %d\n' % HISTORY_SECONDS + '''
 local prior = redis.call('GET', KEYS[3])
 if prior then
     redis.call('XDEL', KEYS[1], ARGV[1])
@@ -76,8 +77,8 @@ if ARGV[2] ~= '' then
     end
 end
 local id = redis.call('XADD', KEYS[2], '*', unpack(ARGV, 4))
-redis.call('SET', KEYS[3], id)
-if ARGV[2] ~= '' then redis.call('SET', KEYS[4], ARGV[2]) end
+redis.call('SET', KEYS[3], id, 'EX', ttl)
+if ARGV[2] ~= '' then redis.call('SET', KEYS[4], ARGV[2], 'EX', ttl) end
 if ARGV[3] ~= '' then
     redis.call('SET', KEYS[5], ARGV[3], 'EX', 172800)
 else
@@ -173,7 +174,7 @@ def dispatch_due(xid, fields):
                   xid, context_json, active_json, *flat)
 
 
-_ACCEPT = '''
+_ACCEPT = STREAM_LUA + 'local ttl = %d\n' % HISTORY_SECONDS + '''
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 local target_type = redis.call('TYPE', KEYS[2]).ok
 local debug_type = redis.call('TYPE', KEYS[3]).ok
@@ -187,9 +188,9 @@ if (target_type ~= 'none' and target_type ~= 'stream') or
 end
 redis.call('XADD', KEYS[2], '*', unpack(ARGV, 5))
 if ARGV[1] == 'event' then
-    redis.call('XADD', KEYS[3], 'MAXLEN', '~', ARGV[2], '*', unpack(ARGV, 5))
+    append_history(KEYS[3], ARGV[2], {unpack(ARGV, 5)})
 end
-redis.call('SET', KEYS[1], '1')
+redis.call('SET', KEYS[1], '1', 'EX', ttl)
 if ARGV[1] == 'result' then
     redis.call('SET', KEYS[5], ARGV[4], 'EX', 172800)
     local current = redis.call('GET', KEYS[4])

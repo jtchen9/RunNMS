@@ -9,6 +9,7 @@ import threading
 from datetime import timedelta
 
 import config
+from tools.redis_retention import HISTORY_SECONDS
 import utility
 
 _LOG = logging.getLogger(__name__)
@@ -55,10 +56,16 @@ if #current ~= count * 2 then return false end
 for i=1,#current,2 do
     if expected[current[i]] ~= current[i+1] then return false end
 end
-local args = {'XADD', KEYS[1], 'MAXLEN', '~', '200', '*'}
-for i=3,#ARGV do args[#args+1] = ARGV[i] end
+local args = {'XADD', KEYS[1], '*'}
+for i=4,#ARGV do args[#args+1] = ARGV[i] end
 local newid = redis.call(unpack(args))
 redis.call('XDEL', KEYS[1], ARGV[1])
+-- A TTL affects the entire stream. Never expire another registration.
+if redis.call('XLEN', KEYS[1]) == 1 then
+    redis.call('EXPIRE', KEYS[1], ARGV[3])
+else
+    redis.call('PERSIST', KEYS[1])
+end
 return newid
 """
 
@@ -99,7 +106,7 @@ def complete_once(xid, expected_identity, notify):
                        web_finalize_notify_json=json.dumps(result, ensure_ascii=False))
         flat = [item for pair in updated.items() for item in pair]
         new_id = config.r.eval(_REPLACE, 1, config.KEY_EXPERIMENT_REGISTRY,
-                               xid, json.dumps(fields), *flat)
+                               xid, json.dumps(fields), HISTORY_SECONDS, *flat)
         if not new_id:
             return True, {"status": "registration_changed", "registry_id": xid}
         return True, {"status": "finalized", "registry_id": xid,
@@ -117,7 +124,8 @@ def _record(result):
         return
     try:
         config.r.set(config.KEY_EXPERIMENT_REGISTRY + ":completion:last_result",
-                     json.dumps(dict(result, checked_at=utility.local_ts()), ensure_ascii=False))
+                     json.dumps(dict(result, checked_at=utility.local_ts()), ensure_ascii=False),
+                     ex=HISTORY_SECONDS)
     except Exception:
         _LOG.exception("Could not save experiment completion diagnostics")
     level = logging.INFO if status == "finalized" else logging.WARNING

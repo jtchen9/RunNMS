@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import config
+from tools.redis_retention import append_history
 import utility
 import m1Registry
 
@@ -200,13 +201,11 @@ def _push_event(
     )
 
     # Debug/history mirror with longer TTL for RedisInsight / lab-map validation
-    config.r.xadd(
-        config.KEY_TRAFFIC_EVENT_TEMP_STREAM,
+    append_history(
+        config.r, config.KEY_TRAFFIC_EVENT_TEMP_STREAM,
         fields,
         maxlen=config.TRAFFIC_EVENT_TEMP_MAXLEN,
-        approximate=True,
     )
-    config.r.expire(config.KEY_TRAFFIC_EVENT_TEMP_STREAM, config.TRAFFIC_TEMP_TTL_SEC)
 
 
 def _push_result(

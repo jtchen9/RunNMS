@@ -20,6 +20,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, File, 
 from pydantic import BaseModel, Field
 
 import config
+from tools.redis_retention import append_history
 import utility
 from tools.experiment_completion import nms_experiment_completion
 from tools.mechanical_workload import ingest as ingest_workload
@@ -994,8 +995,8 @@ def _require_empty_experiment_registry() -> Dict[str, Any]:
     """
     Enforce the Auto-Lab rule that at most one experiment may be registered.
 
-    A completed experiment remains in the registry until an operator explicitly
-    deletes it. Therefore any existing registry row blocks new registration.
+    A completed registration blocks new work until explicitly deleted or
+    expired 48 hours after successful finalization.
     """
     try:
         count = int(config.r.xlen(config.KEY_EXPERIMENT_REGISTRY))
@@ -2156,8 +2157,8 @@ def cmd_ack(scanner: str, ack: CmdAck) -> Dict[str, Any]:
     else:
         finished_at = utility.local_ts()
 
-    config.r.xadd(
-        config.key_cmdack_stream(scanner),
+    append_history(
+        config.r, config.key_cmdack_stream(scanner),
         {
             "cmd_id": ack.cmd_id,
             "status": ack.status,
@@ -2165,7 +2166,6 @@ def cmd_ack(scanner: str, ack: CmdAck) -> Dict[str, Any]:
             "detail": ack.detail or "",
         },
         maxlen=20000,
-        approximate=True,
     )
 
     if ack.status == "ok":
@@ -2519,7 +2519,7 @@ def cmd_delete_experiment() -> Dict[str, Any]:
 
     One-experiment lifecycle rule:
     - at most one experiment may be registered
-    - completed experiment remains registered until explicitly deleted
+    - completed experiment expires after 48 hours unless explicitly deleted earlier
     - deletion clears pending robot/mobility/traffic commands
     - collected results/history, scanner registry, whitelist, AP metadata,
       robot pose, and mobility runtime state are preserved
