@@ -22,7 +22,7 @@ def report():
 class RecoveryStatusTests(unittest.TestCase):
     def test_recovery_diagnostic_reaches_uplink_without_inventing_measurements(self):
         db = Mock(); db.eval.return_value = 1
-        cfg = SimpleNamespace(r=db, UPLOAD_BATCH_MAX_BYTES=100000,
+        cfg = SimpleNamespace(r=db, KEY_EXPERIMENT_REGISTRY="registry:experiment", UPLOAD_BATCH_MAX_BYTES=100000,
                               key_uplink_stream=lambda s: 'uplink:' + s)
         source = report(); original = copy.deepcopy(source)
         with patch.object(ingest, 'BeaconCatalog', side_effect=ValueError('No tables needed')):
@@ -31,7 +31,7 @@ class RecoveryStatusTests(unittest.TestCase):
         self.assertEqual(receipt['report_id'], source['report_id'])
         self.assertEqual(source, original)
         args = db.eval.call_args.args
-        latest = json.loads(args[5]); payload = json.loads(args[7])
+        latest = json.loads(args[args[1]+3]); payload = json.loads(args[-1])
         self.assertEqual(latest['entries'], 0)
         self.assertEqual(payload['item']['entries'], [])
         self.assertEqual(payload['item']['monitor_report']['status'], 'recovery_complete')

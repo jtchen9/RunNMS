@@ -12,7 +12,8 @@ from fastapi import FastAPI
 class ReceiverTests(unittest.TestCase):
     def setUp(self):
         self.redis = MagicMock()
-        config = types.SimpleNamespace(r=self.redis, TIME_FMT='%Y-%m-%d-%H:%M:%S', AP_UPLINK_MAXLEN=1000,
+        self.redis.pipeline.return_value.__enter__.return_value = self.redis
+        config = types.SimpleNamespace(r=self.redis, KEY_EXPERIMENT_REGISTRY="registry:experiment", TIME_FMT='%Y-%m-%d-%H:%M:%S', AP_UPLINK_MAXLEN=1000,
             KEY_REGISTRY='registry', key_scanner_meta=lambda s:'meta:'+s, key_ap_uplink_stream=lambda s:'uplink:'+s)
         utility = types.SimpleNamespace(parse_local_dt=lambda s:datetime.strptime(s,config.TIME_FMT),
             local_ts=lambda:'2026-11-13-10:00:00',normalize_mac=lambda s:s.lower())

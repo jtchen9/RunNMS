@@ -13,6 +13,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 import config
 import utility
 import m1Registry
+from tools.upload_streams import EXPIRY_LUA, UPLOAD_SECONDS, append_upload
 
 router = APIRouter()
 
@@ -169,7 +170,7 @@ def chunks(item, limit):
 # sender retains the queued parts until the backend acknowledges delivery.
 LATEST_TTL_SECONDS = 48 * 3600
 
-ACCEPT_LUA = '''
+ACCEPT_LUA = EXPIRY_LUA + '''
 -- One expiring index per scanner. Inline scans and the monitor uploader
 -- can interleave, so the latest summary alone cannot identify retries.
 local now = tonumber(ARGV[5])
@@ -178,9 +179,10 @@ if redis.call('ZSCORE', KEYS[3], ARGV[4]) then return 0 end
 -- Also cover the last pre-upgrade report during a rolling deployment.
 local latest = redis.call('GET', KEYS[2])
 if latest and string.sub(latest, 1, string.len(ARGV[6])) == ARGV[6] then return 0 end
-for i=7,#ARGV do
+for i=8,#ARGV do
   redis.call('XADD', KEYS[1], '*', 'received_at', ARGV[1], 'payload_text', ARGV[i])
 end
+bound_upload(KEYS[1], KEYS[4], tonumber(ARGV[7]))
 redis.call('ZADD', KEYS[3], ARGV[5], ARGV[4])
 redis.call('EXPIRE', KEYS[3], ARGV[3])
 redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
@@ -215,8 +217,10 @@ def accept(report, scanner, config, received_at, *, timing=None):
                          'normalized_RSSI_0', 'normalized_RSSI_1', 'samples_0', 'samples_1',
                          'paired_samples', 'normalization_status')} for r in item['entries']]})
     inserted = config.r.eval(
-        ACCEPT_LUA, 3, key, 'nms:monitor:latest:' + scanner, 'nms:monitor:recent:' + scanner,
-        received_at, summary, LATEST_TTL_SECONDS, report['report_id'], time.time(), prefix, *payloads)
+        ACCEPT_LUA, 4, key, 'nms:monitor:latest:' + scanner, 'nms:monitor:recent:' + scanner,
+        config.KEY_EXPERIMENT_REGISTRY + ':preparation:active',
+        received_at, summary, LATEST_TTL_SECONDS, report['report_id'], time.time(), prefix,
+        UPLOAD_SECONDS, *payloads)
     return {'status': 'accepted', 'report_id': report['report_id'], 'duplicate': inserted == 0,
             'parts': len(parts)}
 
@@ -291,8 +295,8 @@ async def ingest(
         raise HTTPException(status_code=400, detail="payload must be utf-8 JSON text")
 
     key = config.key_uplink_stream(scanner)
-    config.r.xadd(
-        key,
+    append_upload(
+        config, key,
         {
             "received_at": received_at,
             "size": str(size),
@@ -300,7 +304,6 @@ async def ingest(
             "payload_text": payload_text,
         },
         maxlen=config.UPLINK_MAXLEN,
-        approximate=True,
     )
 
     config.r.sadd(config.KEY_REGISTRY, scanner)

@@ -9,6 +9,7 @@ import config
 import utility
 import m1Registry
 import m4Commands
+from tools.upload_streams import append_upload
 
 router = APIRouter()
 
@@ -187,8 +188,8 @@ def ap_traffic(scanner: str, req: APTrafficReq) -> Dict[str, Any]:
     payload_text = json.dumps(payload, ensure_ascii=False)
 
     try:
-        config.r.xadd(
-            config.key_ap_uplink_stream(scanner),
+        append_upload(
+            config, config.key_ap_uplink_stream(scanner),
             {
                 "received_at": received_at,
                 "nms_received_epoch": str(received_epoch),
@@ -199,7 +200,6 @@ def ap_traffic(scanner: str, req: APTrafficReq) -> Dict[str, Any]:
                 "payload_text": payload_text,
             },
             maxlen=config.AP_UPLINK_MAXLEN,
-            approximate=True,
         )
 
         config.r.hset(

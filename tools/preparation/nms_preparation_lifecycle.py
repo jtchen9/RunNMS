@@ -21,15 +21,31 @@ class Lifecycle(Store):
     @property
     def active_key(self): return self.prefix + ":active"
 
-    def activate(self, uid, manifest, registry_key, registry_fields, now):
+    def activate(self, uid, manifest, registry_key, registry_fields, now, *, upload_keys=()):
         """Caller owns the existing experiment lifecycle lock; create pending row atomically."""
         from redis.exceptions import WatchError
+        # A concurrent upload or forwarding acknowledgment can change a
+        # watched queue. Retry the whole preflight, never the reset alone.
+        for _ in range(4):
+            try:
+                return self._activate_once(uid, manifest, registry_key, registry_fields, now, upload_keys)
+            except WatchError:
+                continue
+        raise Conflict("Registration changed during activation")
+
+    def _activate_once(self, uid, manifest, registry_key, registry_fields, now, upload_keys):
         key = self.key(uid)
         with self.redis.pipeline() as p:
             p.watch(key, self.active_key, registry_key)
             doc = json.loads(p.get(key))
             if p.get(self.active_key) or p.xlen(registry_key):
                 raise Conflict("Another registration or preparation cleanup is active")
+            if upload_keys:
+                # Redis transactions do not roll back wrong-type errors.
+                p.watch(*upload_keys)
+                for upload in upload_keys:
+                    if p.type(upload) not in ("none", "stream", b"none", b"stream"):
+                        raise Conflict("Invalid upload stream type: " + upload)
             doc["runtime"] = dict(manifest=copy.deepcopy(manifest), phase="awaiting_attempt", owner="",
                 token=uuid.uuid4().hex, attempt=0, ready=[], active_robot=None,
                 freeze_at=now, retry_at=None, released=False, cancel_requested=False,
@@ -38,8 +54,10 @@ class Lifecycle(Store):
             p.multi(); self.write_record(p, uid, doc); p.set(self.active_key, uid)
             p.pexpireat(self.active_key, deadline)
             p.xadd(registry_key, registry_fields)
-            try: p.execute()
-            except WatchError as e: raise Conflict("Registration changed during activation") from e
+            if upload_keys:
+                from tools.upload_streams import reset_uploads
+                reset_uploads(p, upload_keys, deadline)
+            p.execute()
 
     def owned_edit(self, uid, edit, owner=None, token=None):
         from redis.exceptions import WatchError

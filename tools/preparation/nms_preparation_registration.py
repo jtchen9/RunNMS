@@ -139,7 +139,9 @@ async def register(csv_file,initial_poses_file,session_id,*,
                           registration_uid=uid,registered_at=now,start_at="",end_at="",state="preparing",
                           command_count=str(fields["command_count"]),time_format=config.TIME_FMT,
                           mobility_scanners_json=json.dumps([p["scanner"] for p in mobility_positions(manifest)]))
-            store.activate(uid,manifest,config.KEY_EXPERIMENT_REGISTRY,registry,now)
+            from tools.upload_streams import registration_streams
+            store.activate(uid,manifest,config.KEY_EXPERIMENT_REGISTRY,registry,now,
+                           upload_keys=registration_streams(config, names))
             # The durable gate is now held. The worker clears old queues before
             # any attempt, including recovery from a crash just after activation.
             runtime.wake()

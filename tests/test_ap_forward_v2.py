@@ -19,6 +19,8 @@ class ForwardTests(unittest.TestCase):
             TIME_FMT='%Y-%m-%d-%H:%M:%S',AP_UPLOAD_MAX_BYTES=200000,AP_UPLOAD_MAX_POSTS_PER_CYCLE=12,
             UPLOAD_BATCH_MAX_BYTES=100000,WEB_API_KEY='',NMS_ID='Office',WEB_NMS_UPLOAD_URL='https://test',
             KEY_NB_LAST_UPLOAD_PAYLOAD='debug',NB_DEBUG_TTL_SEC=60,WEB_VERIFY_TLS=True)
+        self.c.is_site_resident=lambda name:True
+        self.c.NMS_LOCATION={}
         self.c.key_ap_uplink_stream=lambda s:'ap:'+s;self.c.key_scanner_meta=lambda s:'meta:'+s
         deps={'requests':types.SimpleNamespace(post=MagicMock()),'urllib3':types.SimpleNamespace(), 'config':self.c,'utility':types.SimpleNamespace(local_ts=lambda:'2026-11-13-10:00:00'),
             'm8mobility_state_store':types.SimpleNamespace(key_pose=lambda s:s,key_state=lambda s:s,KEY_STOP='stop')}

@@ -1,4 +1,5 @@
 import copy
+import time
 import json
 import math
 from types import SimpleNamespace as NS
@@ -41,7 +42,7 @@ class Catalog:
 class IngestTests(unittest.TestCase):
     def setUp(self):
         self.db = fakeredis.FakeRedis(decode_responses=True)
-        self.cfg = NS(r=self.db, UPLOAD_BATCH_MAX_BYTES=100000, key_uplink_stream=lambda s:'uplink:'+s)
+        self.cfg = NS(r=self.db, KEY_EXPERIMENT_REGISTRY="registry:experiment", UPLOAD_BATCH_MAX_BYTES=100000, key_uplink_stream=lambda s:'uplink:'+s)
         p=patch.object(ingest, 'BeaconCatalog', return_value=Catalog());p.start();self.addCleanup(p.stop)
 
     def test_normalization_preserves_raw_and_null_and_provenance(self):
@@ -79,7 +80,7 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(list(self.db.scan_iter('nms:monitor:receipt:*')), [])
         self.assertTrue(self.db.exists('nms:monitor:latest:echo'))
         self.assertIn(self.db.ttl('nms:monitor:latest:echo'), (172799, 172800))
-        self.assertEqual(self.db.ttl('uplink:echo'), -1)
+        self.assertIn(self.db.ttl('uplink:echo'), (172799, 172800))
 
     def test_multipart_retry_after_another_scan(self):
         a = report()
@@ -186,6 +187,7 @@ class IngestTests(unittest.TestCase):
         requests.post.return_value.json.return_value={'status':'ok','accepted':1}
         env=dict(Dict=Dict,List=List,Any=Any,Optional=Optional,Tuple=Tuple,json=json,
                  config=self.cfg,utility=NS(local_ts=lambda:'now'),requests=requests,
+                 time=time,_stamp_forward=lambda payload:None,_forward_slot=NS(get=lambda:None),
                  _northbound_lab_id=lambda:'Office',_build_experiment_snapshot=lambda:{},
                  _upload_json_bytes=lambda obj:ingest.dumps(obj).encode(),_web_headers=lambda:{})
         source=Path(__file__).resolve().parents[1]/'m5Northbound.py'
