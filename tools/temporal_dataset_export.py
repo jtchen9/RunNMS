@@ -17,6 +17,7 @@ METADATA = ('dataset','clips','sources','quality','capabilities')
 STREAMS = dict(observations='observations.jsonl',radio_observations='radio_observations.jsonl',
                topology='topology.jsonl',deliveries='deliveries.jsonl',records='records/source_records.jsonl',
                validation_references='references/validation_references.jsonl')
+OPTIONAL_STREAMS = dict(robot_associations='robot_associations.jsonl')
 PEER_KEYS = ('device_id','label','peer_mac','interface_role','peer_type','interface','radio','link_id',
              'freq_mhz','band','channel','channel_width_mhz','bssid','serving_ap','peer_ap')
 
@@ -31,7 +32,7 @@ def write_package(path, data):
     if path.exists():
         raise FileExistsError('Move the previous output before rebuilding: '+str(path))
     members = {k+'.json':core.canonical(data[k]).encode() for k in METADATA}
-    members.update({member:''.join(core.canonical(x)+'\n' for x in data[k]).encode() for k,member in STREAMS.items()})
+    members.update({member:''.join(core.canonical(x)+'\n' for x in data[k]).encode() for k,member in (STREAMS | OPTIONAL_STREAMS).items() if k in data})
     manifest = dict(schema_version=SCHEMA,files=[dict(path=n,bytes=len(v),sha256=hashlib.sha256(v).hexdigest()) for n,v in sorted(members.items())])
     members['manifest.json'] = core.canonical(manifest).encode()
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -48,6 +49,8 @@ def write_package(path, data):
 
 
 def build_data(sources, clips):
+    if next(iter(sources.values())).archive:
+        return build_archive_data(sources, clips)
     out={k:[] for k in (*METADATA,*STREAMS)};out['clips']=clips
     records={};first=next(iter(sources.values())); refid={}
     def record(s,kind,key,payload):
@@ -194,4 +197,146 @@ def export_dataset(sources, clips, output):
     data=build_data(sources,clips)
     write_package(output,data)
     return dict(output_zip=str(output),dataset_id=data['dataset']['dataset_id'],duration_sec=data['dataset']['duration_sec'],
-                synthetic=True,schema_version=SCHEMA,counts=data['dataset']['counts'])
+                synthetic=data['dataset']['synthetic'],schema_version=SCHEMA,counts=data['dataset']['counts'])
+
+
+def build_archive_data(sources, clips):
+    """Real frame adapter. Preserve AP raw evidence; no unconfirmed AP mapper.
+
+    Association observations are independent of traffic, AP peer lists and intent.
+    No spatial scan measurements or robot locations enter this temporal package.
+    """
+    out = {k: [] for k in (*METADATA, *STREAMS, *OPTIONAL_STREAMS)}
+    out['clips'] = clips
+    first = next(iter(sources.values())).archive['manifest']
+    records = {}
+    for s in sources.values():
+        archive = s.archive
+        out['sources'].append(dict(site_id=first['site_id'],experiment_id=first['experiment_id'],
+            session_id=s.session_id,session_uid=s.session_uid,source_origin=s.origin.isoformat(),
+            available_end_sec=s.available_end,source_zip_sha256=s.sha256,synthetic=False,
+            adapter='datalake-robot-association-v1',device_identity_snapshot=s.identity))
+        coverage = {}
+        candidates = {}
+        def save(kind, key, data, provenance):
+            rid = kind + '_' + digest([s.sha256, s.session_uid, key])[:24]
+            row = dict(record_id=rid,kind=kind,session_id=s.session_id,session_uid=s.session_uid,
+                       synthetic=False,data=data,provenance=[])
+            if rid in records:
+                core.require(records[rid]['data'] == data, 'Conflicting repeated source report: ' + str(key))
+            else:
+                records[rid] = row
+            # Archive frame/robot/AP indexes uniquely identify each occurrence.
+            records[rid]['provenance'].append(provenance)
+            return rid
+        for fi, frame in enumerate(archive['frames']):
+            snap = frame.get('snapshot') or {}
+            # Replay is not a real robot measurement; reject instead of mislabelling it.
+            core.require(snap.get('history_source') != 'replay', 'Replay frames require an explicitly synthetic adapter')
+            for key in ('site_id','experiment_id','session_uid'):
+                core.require(snap.get(key) in (None, first[key] if key != 'session_uid' else s.session_uid), 'Frame source identity mismatch')
+            prov = dict(member='frames.json',frame_index=fi,frame_time=frame.get('time_local'),
+                        nms_id=snap.get('nms_id'),forward_timing=snap.get('forward_timing'))
+            # Retain both sides independently, including conflicts and stale AP entries.
+            for ai, ap in enumerate(snap.get('aps') or []):
+                body = {k: v for k,v in ap.items() if k not in ('location',)}
+                save('archive_ap_status',digest(body),body,prov | dict(ap_index=ai))
+            for ri, robot in enumerate(snap.get('robots') or []):
+                device = robot.get('robot_id')
+                core.require(isinstance(device,str) and device, 'Missing robot identity')
+                status_timing = robot.get('status_timing') or {}
+                timing = status_timing.get('robot') or {}
+                core.require(isinstance(timing,dict), 'Invalid robot timing object')
+                core.require(timing.get('scanner') in (None,device), 'Timing robot identity mismatch')
+                report_id = timing.get('report_id')
+                core.require(report_id is None or isinstance(report_id,str) and report_id, 'Invalid robot report ID')
+                roles = robot.get('wifi_interfaces') or {}
+                for role in ('payload','control'):
+                    counts = coverage.setdefault(device + '/' + role, dict(frame_occurrences=0,missing_interface=0,missing_occurrences=[]))
+                    counts['frame_occurrences'] += 1
+                    iface = roles.get(role)
+                    if not isinstance(iface,dict) or not iface:
+                        counts['missing_interface'] += 1
+                        counts['missing_occurrences'].append(dict(frame_index=fi,frame_time=frame.get('time_local'),robot_index=ri))
+                        continue
+                    for field in ('association_valid','connected'):
+                        core.require(iface.get(field) is None or type(iface[field]) is bool, 'Association state must be boolean or null')
+                    body = dict(report_id=report_id,device_id=device,interface_role=role,
+                                interface=iface,robot_timing=timing,synthetic=False)
+                    identity = [device,role,report_id] if report_id else [device,role,'archive_occurrence',fi,ri]
+                    provenance = prov | dict(robot_index=ri,nms_received_epoch=status_timing.get('nms_received_epoch'),
+                                             status_route=status_timing.get('route'),last_status_report=robot.get('last_status_report'))
+                    rid = save('robot_status',identity,body,provenance)
+                    clock = core.collection_timing(timing)
+                    offset = ((core.parse_time(clock['observed_at'])-s.origin).total_seconds()
+                              if clock['observed_at'] else None)
+                    candidates[rid] = (body,clock,offset)
+        # Preserve AP traffic evidence and iperf references without importing RSSI data.
+        for mi, measurement in enumerate(archive['measurements']):
+            raw = measurement.get('raw') or {}
+            for ai, ap in enumerate(raw.get('ap_traffic_reports') or []):
+                save('archive_ap_report',[mi,ai],ap,dict(member='measurements.json',measurement_index=mi,
+                     measurement_id=measurement.get('measurement_id'),ap_index=ai,forward_timing=raw.get('forward_timing')))
+            for ii, session in enumerate(raw.get('iperf3_sessions') or []):
+                out['validation_references'].append(dict(reference_id=digest([s.sha256,mi,ii]),session_id=s.session_id,
+                     kind='iperf3_result',learner_input=False,data=session))
+        out['capabilities'].append(dict(session_id=s.session_id,adapter='datalake-robot-association-v1',
+            robot_associations='observed' if candidates else 'no_interface_evidence',
+            coverage=coverage,coverage_basis='archive frame occurrences, not independent measurements',
+            ap_traffic_normalization='unavailable_pending_confirmed_mapper',
+            ap_topology_normalization='unavailable_raw_AP_evidence_preserved',
+            association_interpretation='snapshot_only_no_assumed_hold'))
+        for c in (x for x in clips if x['session_id'] == s.session_id):
+            selected = set()
+            groups = {}
+            for rid,(body,clock,t) in candidates.items():
+                if t is None:
+                    # Untimed evidence is session-scoped; clip link does not assert placement.
+                    selected.add(rid)
+                else:
+                    groups.setdefault((body['device_id'],body['interface_role']),[]).append((t,rid))
+            for group in groups.values():
+                selected.update(rid for t,rid in group if c['source_start_sec'] <= t < c['source_end_sec'])
+                before = [t for t,rid in group if t < c['source_start_sec']]
+                after = [t for t,rid in group if t >= c['source_end_sec']]
+                # Preserve tied samples without selecting a winner.
+                edges = ([max(before)] if before else []) + ([min(after)] if after else [])
+                selected.update(rid for t,rid in group if t in edges)
+            for rid in sorted(selected):
+                body,clock,t = candidates[rid]
+                iface = body['interface']
+                row = dict(observation_id=digest([c['clip_id'],rid])[:32],source_record_id=rid,
+                    session_id=s.session_id,session_uid=s.session_uid,clip_id=c['clip_id'],
+                    device_id=body['device_id'],interface_role=body['interface_role'],report_id=body['report_id'],
+                    synthetic=False,identity_quality='report_id' if body['report_id'] else 'archive_occurrence',
+                    source_offset_sec=t,dataset_offset_sec=None if t is None else t-c['source_start_sec']+c['dataset_start_sec'],
+                    boundary_context=None if t is None else not c['source_start_sec'] <= t < c['source_end_sec'],
+                    interpretation='snapshot_only_no_assumed_hold',**clock)
+                for key in ('iface','iface_mac','assoc_bssid','freq_mhz'):
+                    row[key] = iface.get(key) if iface.get(key) not in ('',None) else None
+                for key in ('association_valid','connected'):
+                    row[key] = iface.get(key)
+                out['robot_associations'].append(row)
+                if clock['timing_quality'] != 'collection_window':
+                    out['quality'].append(dict(clip_id=c['clip_id'],kind='robot_timing_'+clock['timing_quality'],source_record_id=rid))
+                for occurrence in records[rid]['provenance']:
+                    ft = occurrence.get('forward_timing') or {}
+                    available = core.epoch_iso(ft.get('web_received_epoch'))
+                    out['deliveries'].append(dict(delivery_id=digest([c['clip_id'],rid,occurrence])[:32],
+                        clip_id=c['clip_id'],session_id=s.session_id,source_record_id=rid,report_id=body['report_id'],
+                        synthetic=False,delivery_kind='robot_status_frame',
+                        web_available_offset_sec=None if available is None else
+                            (core.parse_time(available)-s.origin).total_seconds()-c['source_start_sec']+c['dataset_start_sec'],
+                        data=occurrence))
+            out['quality'].append(dict(clip_id=c['clip_id'],kind='ap_normalization_unavailable',
+                 detail='AP evidence retained raw; no normalized traffic, radio or topology claims.'))
+    out['records'] = list(records.values())
+    site,experiment = first['site_id'],first['experiment_id']
+    out['dataset'] = dict(schema_version=SCHEMA,dataset_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
+        'autolab:temporal:v2:'+core.canonical([site,experiment]))),site_id=site,experiment_id=experiment,
+        synthetic=False,duration_sec=clips[-1]['dataset_end_sec'],time_unit='seconds',simulated_start=None,
+        counts={k:len(out[k]) for k in (*STREAMS,*OPTIONAL_STREAMS,'quality')},
+        disclosure='Real archived association evidence; AP traffic normalization is not implemented for this source adapter.',
+        application_inputs=['robot_associations','deliveries'],learner_inputs=[],
+        unsupported=['real AP traffic normalization','real AP topology normalization'])
+    return out
