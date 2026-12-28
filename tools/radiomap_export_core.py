@@ -535,6 +535,8 @@ def export_dataset(cfg: Settings):
                     estimated = (numeric(loc.get("x")), numeric(loc.get("y")))
                     distance = math.dist(estimated, target) if target and None not in estimated and not context_error else None
                     exclusions = []
+                    if sync and monitor["move2scan"]["outcome"] == "intermediate":
+                        exclusions.append("move2scan_intermediate_attempt")
                     if monitor:
                         if monitor.get('status') != 'completed' or monitor.get('restore_ok') is not True:
                             exclusions.append('monitor_' + str(monitor.get('status', 'unknown')))
