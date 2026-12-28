@@ -59,7 +59,7 @@ class APCommandRuleTests(unittest.TestCase):
 
     def test_txpower_contract(self) -> None:
         for band in ("2.4G", "5G", "6G"):
-            for power in (0, 20, 30, "auto"):
+            for power in (1, 20, 30, "auto"):
                 for peer in ({}, {"sta": "twin-scout-foxtrot"}):
                     args = dict(peer, band=band, txpower=power)
                     with self.subTest(args=args):
@@ -70,7 +70,7 @@ class APCommandRuleTests(unittest.TestCase):
         invalid = [{"txpower": 20}, {"band": "5G"}, dict(base, band="5GHz"),
                    dict(base, sta="20:bd:1d:d9:4f:72"), dict(base, sta="unknown"), dict(base, sta=None), dict(base, staa="alpha"),
                    dict(base, sta="twin-scout-foxtrot", sta_mac="20:bd:1d:d9:4f:72")]
-        invalid.extend(dict(base, txpower=v) for v in (-1, 31, 20.0, True, None, "20", "AUTO"))
+        invalid.extend(dict(base, txpower=v) for v in (-1, 0, 31, 20.0, True, None, "20", "AUTO"))
         invalid.extend(dict(base, sta_mac=v) for v in (
             "", None, "bad", "20:bd:1d:d9:4f:72", "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"))
         for args in invalid:

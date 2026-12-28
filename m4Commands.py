@@ -811,7 +811,7 @@ def _resolve_ap_sta_alias(action: str, args: Any) -> Any:
 
 def _resolve_operator_args(scanner: str, action: str, args: Any) -> Any:
     """Use the same operator argument contract as the offline script checker."""
-    if action not in ("ap.txpower.set", "ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
+    if action not in ("ap.txpower.set", "ap.channel.set", "ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
         return args
     common_dir = Path(__file__).resolve().parent / "sitemap" / "CommonCheckers"
     if str(common_dir) not in sys.path:
@@ -859,8 +859,8 @@ def _cmd_enqueue_core(scanner: str, cmd: "Cmd") -> Dict[str, Any]:
     action_n = (cmd.action or "").strip()
     if (category_n == "mobility" or action_n.startswith("mobility.")) and not config.site_location_required():
         raise HTTPException(status_code=409, detail=f"Mobility is not enabled at site {config.NMS_LAN_SITE}")
-    if action_n == "ap.txpower.set" and (cmd.category != "ap" or cmd.action != action_n):
-        raise HTTPException(status_code=400, detail="ap.txpower.set requires category ap")
+    if action_n in ("ap.txpower.set", "ap.channel.set") and (cmd.category != "ap" or cmd.action != action_n):
+        raise HTTPException(status_code=400, detail=f"{action_n} requires category ap")
     args_obj = json.loads(args_json)
     resolved_args = _resolve_operator_args(scanner, action_n, _resolve_ap_sta_alias(action_n, args_obj))
     if resolved_args is not args_obj:

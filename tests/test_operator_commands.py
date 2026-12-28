@@ -50,13 +50,13 @@ class OperatorTests(unittest.TestCase):
             **({'args_json_text':json.dumps(args)} if text else {'args':args}))
         return self.env['_cmd_enqueue_core'](scanner, cmd)
 
-    def test_txpower_workbook_and_registration_agree(self):
+    def test_radio_workbook_and_registration_agree(self):
         import csv
         import tempfile
         from unittest.mock import patch
         from checker.registration_csv import CSV_COLUMNS
         from sitemap.DemoRoom.script_authoring.autolab_xlsm_run_checker import _run_checker
-        from tools.preparation.nms_preparation_registration import validate
+        from tools.preparation import nms_preparation_registration as registration
 
         cfg = self.env['config']
         cfg.key_scanner_meta = lambda scanner: scanner
@@ -64,32 +64,44 @@ class OperatorTests(unittest.TestCase):
         valid = dict(band='5G', txpower=20)
         robot = 'twin-scout-foxtrot'
         cases = [(dict(band=band, txpower=p, **peer), True)
-                 for band in ('2.4G', '5G', '6G') for p in (0, 20, 30, 'auto')
+                 for band in ('2.4G', '5G', '6G') for p in (1, 20, 30, 'auto')
                  for peer in ({}, {'sta': robot})]
         cases += [(args, False) for args in (
             {'band':'5G'}, {'txpower':20}, dict(valid, band='7G'),
             dict(valid, sta_mac='20:bd:1d:d9:4f:72'), dict(valid, sta='20:bd:1d:d9:4f:72'),
             dict(valid, sta='unknown'), dict(valid, sta=''), dict(valid, sta=None),
-            dict(valid, txpower=-1), dict(valid, txpower=31), dict(valid, txpower=True),
+            dict(valid, txpower=0), dict(valid, txpower=-1), dict(valid, txpower=31), dict(valid, txpower=True),
             dict(valid, txpower=1.5), dict(valid, txpower='20'), dict(valid, txpower='AUTO'))]
+        cases = [('ap.txpower.set', args, ok) for args, ok in cases]
+        channel = dict(band='5G', channel=149, bandwidth=40)
+        cases += [('ap.channel.set', dict(band=b, channel=p, bandwidth=w), True)
+                  for b, p, w in [('2.4G', 1, 20), ('5G', 149, 80), ('5G', 149, 40),
+                                  ('5G', 36, 80), ('6G', 33, 320)]]
+        cases += [('ap.channel.set', args, False) for args in (
+            {'band':'5G', 'channel':149}, dict(channel, band='5GHz'),
+            dict(channel, channel=37), dict(channel, channel='149'),
+            dict(channel, channel=True), dict(channel, bandwidth=320),
+            dict(channel, bandwidth='40MHz'), dict(channel, sta=robot),
+            dict(channel, band='2.4G', channel=1, bandwidth=80),
+            dict(channel, band='6G', channel=233, bandwidth=40))]
         with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {
                 'config': cfg, 'm1Registry': self.env['m1Registry']}), patch.object(sys, 'path', sys.path[:]):
             source = Path(folder) / 'CommandSheet.csv'
             options = SimpleNamespace(common_dir=COMMON, site_dir=ROOT/'sitemap'/'DemoRoom',
                 script_csv=source, report_json=Path(folder)/'report.json', feedback_csv=None,
                 normalized_script_csv=Path(folder)/'normalized.csv')
-            for args, expected in cases:
+            for action, args, expected in cases:
                 with self.subTest(args=args):
                     with source.open('w', newline='', encoding='utf-8') as f:
                         writer = csv.writer(f)
                         writer.writerow(CSV_COLUMNS)
-                        writer.writerow(['AP2', 0, 'ap', 'ap.txpower.set', json.dumps(args)] + ['']*5)
+                        writer.writerow(['AP2', 0, 'ap', action, json.dumps(args)] + ['']*5)
                     raw = source.read_bytes()
                     rc, offline = _run_checker(options)
                     self.assertEqual(rc == 0, expected, offline)
                     try:
-                        _, online = validate(raw, None, ROOT, 'SharedOffice')
-                    except HTTPException as exc:
+                        _, online = registration.validate(raw, None, ROOT, 'SharedOffice')
+                    except registration.HTTPException as exc:
                         self.assertEqual(exc.status_code, 422)
                         online = exc.detail['public_validation']
                     self.assertEqual(online['ok'], expected, online)
@@ -97,8 +109,21 @@ class OperatorTests(unittest.TestCase):
                         self.assertEqual(offline['issues'], online['issues'])
         self.assertEqual(self.redis.writes, [])
 
+    def test_radio_manual_validation(self):
+        args = dict(band='5G', channel=149, bandwidth=40)
+        for text in (False, True):
+            self.manual('ap.channel.set', args, 'AP2', text)
+            self.assertEqual(json.loads(self.redis.writes[-1][1]['args_json']), args)
+            with self.assertRaises(HTTPException):
+                self.manual('ap.channel.set', args, 'twin-scout-alpha', text)
+            with self.assertRaises(HTTPException):
+                self.manual('ap.channel.set', dict(args, bandwidth=41), 'AP2', text)
+            with self.assertRaises(HTTPException):
+                self.manual('ap.txpower.set', dict(band='5G', txpower=0), 'AP2', text)
+        self.assertEqual(len(self.redis.writes), 2)
+
     def test_txpower_manual(self):
-        for power in (0, 20, 30, 'auto'):
+        for power in (1, 20, 30, 'auto'):
             for text in (False, True):
                 args = dict(band='5G', txpower=power)
                 self.manual('ap.txpower.set', args, 'AP2', text)
@@ -135,6 +160,9 @@ class OperatorTests(unittest.TestCase):
                                  json.dumps(args)] + [''] * 5)
                 expected.append(dict(band='5G', txpower=value,
                                      **({'sta_mac':'20:bd:1d:d9:4f:72'} if peer else {})))
+        channel = dict(band='5G', channel=149, bandwidth=40)
+        writer.writerow(['AP2', 120, 'ap', 'ap.channel.set', json.dumps(channel)] + ['']*5)
+        expected.append(channel)
         manifest = parse_registration_csv(buf.getvalue().encode())
         for cmd in manifest['commands']:
             row = ScriptRow(**{k: cmd[k] for k in ScriptRow.__annotations__})
@@ -143,9 +171,10 @@ class OperatorTests(unittest.TestCase):
         with patch.dict(sys.modules, dict(config=self.env['config'], utility=self.env['utility'],
                                           m4Commands=SimpleNamespace(**self.env))):
             ops = compile_operations(manifest, datetime(2026,12,28,10), identity)
-        self.assertEqual(len(ops), 4)
+        self.assertEqual(len(ops), 5)
         for (op, key, fields), want in zip(ops, expected):
-            self.assertEqual((op,key,fields['action']), ('xadd','cmd:AP2','ap.txpower.set'))
+            action = 'ap.channel.set' if 'channel' in want else 'ap.txpower.set'
+            self.assertEqual((op,key,fields['action']), ('xadd','cmd:AP2',action))
             self.assertEqual(json.loads(fields['args_json']), dict(want, _experiment=identity))
 
     def test_all_18_mappings_and_case(self):

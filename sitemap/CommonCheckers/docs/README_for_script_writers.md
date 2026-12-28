@@ -197,6 +197,25 @@ Experiment CSVs contain device names, timing, actions, arguments, and intended
 robot positions. Handle them as lab experiment data and use the approved
 transfer channel.
 
+## AP channel and bandwidth (`ap.channel.set`)
+
+Select an AP as scanner. Use category `ap`. All three arguments are required.
+Enter band in J, integer primary channel in K and integer width in MHz in L.
+For example, these rows switch AP4 and then request its original settings.
+
+```csv
+AP4,0,ap,ap.channel.set,"{""band"":""5G"",""channel"":149,""bandwidth"":40}",,,,,
+AP4,120,ap,ap.channel.set,"{""band"":""5G"",""channel"":36,""bandwidth"":80}",,,,,
+```
+
+RunCommonCheckers and experiment registration use the same script_policy.json rules.
+Supported input widths in MHz are 20/40 for 2.4G, 20/40/80/160 for 5G and
+20/40/80/160/320 for 6G. Use a primary channel in the configured blocks.
+Real availability depends on the radio, regulatory domain and firmware.
+Confirm firmware support first. Changing a backhaul radio can interrupt AP polling.
+A scheduled restore needs connectivity and is not an automatic rollback.
+Verify the operating channel and width before collecting data.
+
 ## AP transmit power (`ap.txpower.set`)
 
 Select the AP as scanner and use category `ap`. Use the updated workbook and checker together.
@@ -205,8 +224,8 @@ Older rows must be re-entered because band is now required and the parameter ord
 | Workbook column | Argument | Entry |
 | --- | --- | --- |
 | J (1) | band | Required. Choose 2.4G, 5G or 6G. |
-| K (2) | txpower | Required. Enter a numeric integer from 0 through 30 dBm or the text `auto`. |
-| L (3) | sta | Optional. Choose a robot name or leave blank for the entire selected link. |
+| K (2) | txpower | Required. Enter a numeric integer from 1 through 30 dBm or the text `auto`. |
+| L (3) | sta | Optional. Choose a robot name or leave blank for the entire selected radio including backhaul. |
 
 The exporter omits blank cells. A JSON key `sta` with an empty, null, unknown or MAC value is invalid.
 The checker range is an input limit. Actual power depends on firmware, radio and regulatory limits.

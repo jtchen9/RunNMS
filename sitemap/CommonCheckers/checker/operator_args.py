@@ -58,7 +58,7 @@ def _txpower_args(scanner, args, policy):
     if value not in rule["integer_alternatives"]["txpower"] and not (
         type(value) is int and bounds["min_inclusive"] <= value <= bounds["max_inclusive"]
     ):
-        raise ValueError("txpower must be an integer from 0 to 30 dBm or 'auto'")
+        raise ValueError("txpower must be an integer from 1 to 30 dBm or 'auto'")
     result = dict(args)
     if "sta" in args:
         alias = result.pop("sta")
@@ -73,13 +73,37 @@ def _txpower_args(scanner, args, policy):
     return result
 
 
+def _channel_args(scanner, args, policy):
+    """Check primary channel geometry. The AP enforces local radio restrictions."""
+    rule = policy["argument_rules_by_category"]["ap"]["ap.channel.set"]
+    if scanner not in identity_table(policy)["aps"]:
+        raise ValueError("ap.channel.set requires an AP target")
+    if args.keys() != set(rule["required_keys"]):
+        raise ValueError("supply exactly band, channel and bandwidth")
+    band, primary, width = args["band"], args["channel"], args["bandwidth"]
+    blocks = rule["channel_blocks"]
+    if not isinstance(band, str) or band not in blocks:
+        raise ValueError("band must be 2.4G, 5G or 6G")
+    if type(width) is not int or str(width) not in blocks[band]:
+        raise ValueError(f"bandwidth must be one of {', '.join(blocks[band])} MHz for {band}")
+    step = 1 if band == "2.4G" else 4
+    if type(primary) is not int or not any(
+        lo <= primary <= hi and (primary - lo) % step == 0
+        for lo, hi in blocks[band][str(width)]
+    ):
+        raise ValueError(f"invalid primary channel for {band} at {width} MHz")
+    return dict(args)
+
+
 def normalize_operator_args(scanner, action, args, policy, *, site_id=None):
-    if action not in ("ap.txpower.set", "ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
+    if action not in ("ap.txpower.set", "ap.channel.set", "ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
         return args
     if not isinstance(args, dict):
         raise ValueError("command args must be a JSON object")
     if action == "ap.txpower.set":
         return _txpower_args(scanner, args, policy)
+    if action == "ap.channel.set":
+        return _channel_args(scanner, args, policy)
     if action == "sta.ap.associate":
         return _association_args(args, policy, site_id)
     result = dict(args)
