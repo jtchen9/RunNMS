@@ -771,7 +771,7 @@ def _enqueue_manual_direct_command(
 
 def _resolve_ap_sta_alias(action: str, args: Any) -> Any:
     """Resolve optional robot names for AP commands; keep legacy MAC calls."""
-    if action not in ("ap.sta.disassociate", "ap.txpower.set"):
+    if action != "ap.sta.disassociate":
         return args
     if not isinstance(args, dict):
         raise HTTPException(status_code=400, detail="AP command args must be a JSON object")
@@ -811,7 +811,7 @@ def _resolve_ap_sta_alias(action: str, args: Any) -> Any:
 
 def _resolve_operator_args(scanner: str, action: str, args: Any) -> Any:
     """Use the same operator argument contract as the offline script checker."""
-    if action not in ("ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
+    if action not in ("ap.txpower.set", "ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
         return args
     common_dir = Path(__file__).resolve().parent / "sitemap" / "CommonCheckers"
     if str(common_dir) not in sys.path:
@@ -859,6 +859,8 @@ def _cmd_enqueue_core(scanner: str, cmd: "Cmd") -> Dict[str, Any]:
     action_n = (cmd.action or "").strip()
     if (category_n == "mobility" or action_n.startswith("mobility.")) and not config.site_location_required():
         raise HTTPException(status_code=409, detail=f"Mobility is not enabled at site {config.NMS_LAN_SITE}")
+    if action_n == "ap.txpower.set" and (cmd.category != "ap" or cmd.action != action_n):
+        raise HTTPException(status_code=400, detail="ap.txpower.set requires category ap")
     args_obj = json.loads(args_json)
     resolved_args = _resolve_operator_args(scanner, action_n, _resolve_ap_sta_alias(action_n, args_obj))
     if resolved_args is not args_obj:
@@ -1180,7 +1182,10 @@ def _analyze_csv_rows_for_experiment(
 
         args_s = (row.get("args_json") or "").strip()
         args = json.loads(args_s) if args_s else {}
-        args = _resolve_operator_args(scanner, action, args)
+        resolved = _resolve_operator_args(scanner, action, args)
+        # Keep the authored peer name until queue compilation, which resolves it once.
+        if action != "ap.txpower.set":
+            args = resolved
 
         execute_at_dt = t0_dt + timedelta(seconds=offset)
         execute_at = execute_at_dt.strftime(config.TIME_FMT)

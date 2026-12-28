@@ -87,6 +87,17 @@ def check_command_arguments(
             )
             continue
 
+        # Script preflight and registration share the
+        # exact same policy-backed validation as manual and scheduled delivery.
+        if row.action == "ap.txpower.set":
+            try:
+                normalize_operator_args(row.scanner, row.action, row.args, policy)
+            except ValueError as exc:
+                issues.append(_row_issue(
+                    row, code="COMMAND_OPERATOR_ARGS_INVALID", message=str(exc),
+                    suggestion="Supply band and txpower, optionally sta (robot name only).",
+                ))
+            continue
         args = row.args or {}
         if row.action == "sta.ap.associate" and ("target_ap" in args or "band" in args):
             try:

@@ -36,10 +36,10 @@ class OperatorTests(unittest.TestCase):
         tree = ast.parse((ROOT / 'm4Commands.py').read_text(encoding='utf-8-sig'))
         nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
         import re
-        self.env = dict(Any=Any, Dict=Dict, List=List, Optional=Optional, BaseModel=BaseModel, Field=Field,
+        self.env = dict(serialized=lambda fn:fn, require_manual_admission=lambda:None, Any=Any, Dict=Dict, List=List, Optional=Optional, BaseModel=BaseModel, Field=Field,
             HTTPException=HTTPException, Path=Path, json=json, sys=sys, re=re, timedelta=timedelta,
             __file__=str(ROOT / 'm4Commands.py'),
-            config=SimpleNamespace(r=self.redis, KEY_WHITELIST_SCANNER_META='white', TIME_FMT='%Y-%m-%d-%H:%M:%S', key_cmd_stream=lambda x:'cmd:'+x),
+            config=SimpleNamespace(r=self.redis, NMS_LAN_SITE='SharedOffice', KEY_WHITELIST_SCANNER_META='white', TIME_FMT='%Y-%m-%d-%H:%M:%S', key_cmd_stream=lambda x:'cmd:'+x),
             m1Registry=SimpleNamespace(require_whitelisted=lambda x:None),
             utility=SimpleNamespace(local_ts=lambda:'2026-11-19-12:00:00'),
             _session_id_to_redis=lambda x:x or '')
@@ -49,6 +49,104 @@ class OperatorTests(unittest.TestCase):
         cmd = self.env['Cmd'](category='system' if action=='system.shutdown' else 'ap', action=action,
             **({'args_json_text':json.dumps(args)} if text else {'args':args}))
         return self.env['_cmd_enqueue_core'](scanner, cmd)
+
+    def test_txpower_workbook_and_registration_agree(self):
+        import csv
+        import tempfile
+        from unittest.mock import patch
+        from checker.registration_csv import CSV_COLUMNS
+        from sitemap.DemoRoom.script_authoring.autolab_xlsm_run_checker import _run_checker
+        from tools.preparation.nms_preparation_registration import validate
+
+        cfg = self.env['config']
+        cfg.key_scanner_meta = lambda scanner: scanner
+        self.redis.hgetall = lambda key: {'device_type': 'ap'}
+        valid = dict(band='5G', txpower=20)
+        robot = 'twin-scout-foxtrot'
+        cases = [(dict(band=band, txpower=p, **peer), True)
+                 for band in ('2.4G', '5G', '6G') for p in (0, 20, 30, 'auto')
+                 for peer in ({}, {'sta': robot})]
+        cases += [(args, False) for args in (
+            {'band':'5G'}, {'txpower':20}, dict(valid, band='7G'),
+            dict(valid, sta_mac='20:bd:1d:d9:4f:72'), dict(valid, sta='20:bd:1d:d9:4f:72'),
+            dict(valid, sta='unknown'), dict(valid, sta=''), dict(valid, sta=None),
+            dict(valid, txpower=-1), dict(valid, txpower=31), dict(valid, txpower=True),
+            dict(valid, txpower=1.5), dict(valid, txpower='20'), dict(valid, txpower='AUTO'))]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {
+                'config': cfg, 'm1Registry': self.env['m1Registry']}), patch.object(sys, 'path', sys.path[:]):
+            source = Path(folder) / 'CommandSheet.csv'
+            options = SimpleNamespace(common_dir=COMMON, site_dir=ROOT/'sitemap'/'DemoRoom',
+                script_csv=source, report_json=Path(folder)/'report.json', feedback_csv=None,
+                normalized_script_csv=Path(folder)/'normalized.csv')
+            for args, expected in cases:
+                with self.subTest(args=args):
+                    with source.open('w', newline='', encoding='utf-8') as f:
+                        writer = csv.writer(f)
+                        writer.writerow(CSV_COLUMNS)
+                        writer.writerow(['AP2', 0, 'ap', 'ap.txpower.set', json.dumps(args)] + ['']*5)
+                    raw = source.read_bytes()
+                    rc, offline = _run_checker(options)
+                    self.assertEqual(rc == 0, expected, offline)
+                    try:
+                        _, online = validate(raw, None, ROOT, 'SharedOffice')
+                    except HTTPException as exc:
+                        self.assertEqual(exc.status_code, 422)
+                        online = exc.detail['public_validation']
+                    self.assertEqual(online['ok'], expected, online)
+                    if not expected:
+                        self.assertEqual(offline['issues'], online['issues'])
+        self.assertEqual(self.redis.writes, [])
+
+    def test_txpower_manual(self):
+        for power in (0, 20, 30, 'auto'):
+            for text in (False, True):
+                args = dict(band='5G', txpower=power)
+                self.manual('ap.txpower.set', args, 'AP2', text)
+                self.assertEqual(json.loads(self.redis.writes[-1][1]['args_json']), args)
+                self.manual('ap.txpower.set', dict(args, sta='twin-scout-foxtrot'), 'AP2', text)
+                self.assertEqual(json.loads(self.redis.writes[-1][1]['args_json']),
+                                 dict(args, sta_mac='20:bd:1d:d9:4f:72'))
+
+    def test_txpower_reject_without_writes(self):
+        for peer in ({'sta_mac':'20:bd:1d:d9:4f:72'}, {'sta':''}, {'sta':'unknown'}, {'sta':None}):
+            with self.assertRaises(HTTPException):
+                self.manual('ap.txpower.set', dict(peer, band='5G', txpower=20))
+        with self.assertRaises(HTTPException):
+            self.manual('ap.txpower.set', dict(band='5G', txpower=20), 'twin-scout-alpha')
+        self.assertEqual(self.redis.writes, [])
+
+    def test_txpower_csv_to_ap_queue(self):
+        import csv
+        import io
+        from unittest.mock import patch
+        from checker.registration_csv import CSV_COLUMNS, parse_registration_csv
+        from tools.preparation.nms_preparation_registration import compile_operations
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(CSV_COLUMNS)
+        expected = []
+        for peer in (False, True):
+            for value in (20, 'auto'):
+                args = dict(band='5G', txpower=value)
+                if peer:
+                    args['sta'] = 'twin-scout-foxtrot'
+                writer.writerow(['AP2', 30 * len(expected), 'ap', 'ap.txpower.set',
+                                 json.dumps(args)] + [''] * 5)
+                expected.append(dict(band='5G', txpower=value,
+                                     **({'sta_mac':'20:bd:1d:d9:4f:72'} if peer else {})))
+        manifest = parse_registration_csv(buf.getvalue().encode())
+        for cmd in manifest['commands']:
+            row = ScriptRow(**{k: cmd[k] for k in ScriptRow.__annotations__})
+            self.assertEqual(check_command_arguments([row], POLICY), [])
+        identity = dict(lab_id='SharedOffice', experiment_id='Power', session_id='1', registration_uid='abc')
+        with patch.dict(sys.modules, dict(config=self.env['config'], utility=self.env['utility'],
+                                          m4Commands=SimpleNamespace(**self.env))):
+            ops = compile_operations(manifest, datetime(2026,12,28,10), identity)
+        self.assertEqual(len(ops), 4)
+        for (op, key, fields), want in zip(ops, expected):
+            self.assertEqual((op,key,fields['action']), ('xadd','cmd:AP2','ap.txpower.set'))
+            self.assertEqual(json.loads(fields['args_json']), dict(want, _experiment=identity))
 
     def test_all_18_mappings_and_case(self):
         for ap, bands in backhaul_macs(POLICY).items():
@@ -96,7 +194,7 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(self.redis.writes,[])
 
     def test_shutdown_default_and_explicit(self):
-        for args, expected in [({},300),({'time_to_wait':600},600)]:
+        for args, expected in [({},60),({'time_to_wait':600},600)]:
             self.manual('system.shutdown',args,scanner='twin-scout-echo')
             self.assertEqual(json.loads(self.redis.writes[-1][1]['args_json'])['time_to_wait'],expected)
 
@@ -112,9 +210,9 @@ class OperatorTests(unittest.TestCase):
             ('ap','ap.backhaul.steer',{'backhaul_mac':'ac:91:9b:ff:f8:c0'},True),
             ('ap','ap.backhaul.steer',{'target_ap':'AP5','band':'6G'},False),
             ('ap','ap.backhaul.steer',{'target_ap':'AP1'},False),
-            ('system','system.shutdown',{},True),
-            ('system','system.shutdown',{'time_to_wait':600},True),
-            ('system','system.shutdown',{'time_to_wait':True},False)]:
+            ('sta','sta.shutdown',{},True),
+            ('sta','sta.shutdown',{'time_to_wait':600},True),
+            ('sta','sta.shutdown',{'time_to_wait':True},False)]:
             row=ScriptRow(2,'AP5' if category=='ap' else 'twin-scout-echo',0,category,action,args)
             self.assertEqual(not check_command_arguments([row],POLICY),valid)
 

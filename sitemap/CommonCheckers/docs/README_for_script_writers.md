@@ -196,3 +196,27 @@ validation report separately hashes the generated CSV inputs.
 Experiment CSVs contain device names, timing, actions, arguments, and intended
 robot positions. Handle them as lab experiment data and use the approved
 transfer channel.
+
+## AP transmit power (`ap.txpower.set`)
+
+Select the AP as scanner and use category `ap`. Use the updated workbook and checker together.
+Older rows must be re-entered because band is now required and the parameter order changed.
+
+| Workbook column | Argument | Entry |
+| --- | --- | --- |
+| J (1) | band | Required. Choose 2.4G, 5G or 6G. |
+| K (2) | txpower | Required. Enter a numeric integer from 0 through 30 dBm or the text `auto`. |
+| L (3) | sta | Optional. Choose a robot name or leave blank for the entire selected link. |
+
+The exporter omits blank cells. A JSON key `sta` with an empty, null, unknown or MAC value is invalid.
+The checker range is an input limit. Actual power depends on firmware, radio and regulatory limits.
+Schedule a separate `auto` for each scope you changed. For a station command, keep the robot associated
+with the selected AP and band through the reset. Verify firmware support before running.
+
+```csv
+scanner,t_offset_sec,category,action,args_json,reentry_robot,reentry_xy,,initial_robot,initial_xy
+AP2,0,ap,ap.txpower.set,"{""band"":""5G"",""txpower"":20}",,,,,
+AP2,30,ap,ap.txpower.set,"{""band"":""5G"",""txpower"":15,""sta"":""twin-scout-foxtrot""}",,,,,
+AP2,60,ap,ap.txpower.set,"{""band"":""5G"",""txpower"":""auto"",""sta"":""twin-scout-foxtrot""}",,,,,
+AP2,90,ap,ap.txpower.set,"{""band"":""5G"",""txpower"":""auto""}",,,,,
+```

@@ -400,23 +400,14 @@
         }
       },
       "ap.txpower.set": {
-        "allowed_keys": [
-          "txpower",
-          "sta"
-        ],
-        "required_keys": [
-          "txpower"
-        ],
-        "numeric_ranges": {},
+        "allowed_keys": ["band", "txpower", "sta"],
+        "required_keys": ["band", "txpower"],
+        "string_enums": {"band": ["2.4G", "5G", "6G"]},
         "integer_ranges": {
-          "txpower": {
-            "min_inclusive": 0,
-            "max_inclusive": 30
-          }
+          "txpower": {"min_inclusive": 0, "max_inclusive": 30}
         },
-        "string_formats": {
-          "sta": "robot_alias"
-        }
+        "integer_alternatives": {"txpower": ["auto"]},
+        "string_formats": {"sta": "robot_alias"}
       },
       "ap.traffic.enable": {
         "allowed_keys": [],

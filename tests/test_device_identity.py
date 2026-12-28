@@ -48,12 +48,15 @@ class IdentityTests(unittest.TestCase):
         exec(compile(ast.Module(body=[node],type_ignores=[]), 'm4Commands.py', 'exec'), env)
         resolve = env['_resolve_ap_sta_alias']
         for name, address in payload_macs(POLICY).items():
-            for action in ('ap.sta.disassociate', 'ap.txpower.set'):
-                args = {'sta': ' '+name.upper()+' '}
-                self.assertEqual(resolve(action,args), {'sta_mac':address})
-                self.assertIn('sta',args)
-                native = POLICY['device_identity']['robots'][name]['interfaces']['control']['mac']
-                with self.assertRaises(HTTPException):resolve(action, {'sta':name, 'sta_mac':native})
+            args = {'sta': ' '+name.upper()+' '}
+            self.assertEqual(resolve('ap.sta.disassociate', args), {'sta_mac':address})
+            native = POLICY['device_identity']['robots'][name]['interfaces']['control']['mac']
+            with self.assertRaises(HTTPException):
+                resolve('ap.sta.disassociate', {'sta':name, 'sta_mac':native})
+            args.update(band='5G', txpower='auto')
+            self.assertEqual(normalize_operator_args('AP2', 'ap.txpower.set', args, POLICY),
+                             {'band':'5G', 'txpower':'auto', 'sta_mac':address})
+            self.assertIn('sta', args)
         with self.assertRaises(HTTPException):resolve('ap.sta.disassociate',{'sta':'unknown'})
         direct = {'sta_mac':'aa:bb:cc:dd:ee:ff'}
         self.assertEqual(resolve('ap.sta.disassociate',direct),direct)

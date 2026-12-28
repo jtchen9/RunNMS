@@ -1,7 +1,7 @@
 """Shared public argument normalization; does not mutate caller arguments."""
 import re
 
-from .device_identity import backhaul_macs, identity_table
+from .device_identity import backhaul_macs, identity_table, payload_macs
 
 _MAC = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
 
@@ -42,11 +42,44 @@ def _association_args(args, policy, site_id):
     return result
 
 
+def _txpower_args(scanner, args, policy):
+    """Validate before queueing. Only an omitted peer selects link-wide scope."""
+    rule = policy["argument_rules_by_category"]["ap"]["ap.txpower.set"]
+    if scanner not in identity_table(policy)["aps"]:
+        raise ValueError("ap.txpower.set requires an AP target")
+    if args.keys() - set(rule["allowed_keys"]):
+        raise ValueError("use band, txpower and optional sta (robot name only)")
+    if set(rule["required_keys"]) - args.keys():
+        raise ValueError("band and txpower are required")
+    if args["band"] not in rule["string_enums"]["band"]:
+        raise ValueError("band must be 2.4G, 5G or 6G")
+    value = args["txpower"]
+    bounds = rule["integer_ranges"]["txpower"]
+    if value not in rule["integer_alternatives"]["txpower"] and not (
+        type(value) is int and bounds["min_inclusive"] <= value <= bounds["max_inclusive"]
+    ):
+        raise ValueError("txpower must be an integer from 0 to 30 dBm or 'auto'")
+    result = dict(args)
+    if "sta" in args:
+        alias = result.pop("sta")
+        mapping = payload_macs(policy)
+        if not isinstance(alias, str) or alias.strip().lower() not in mapping:
+            raise ValueError("unknown sta alias")
+        mac = mapping[alias.strip().lower()]
+        if (not isinstance(mac, str) or not _MAC.fullmatch(mac)
+                or mac == "00:00:00:00:00:00" or int(mac[:2], 16) & 1):
+            raise ValueError("invalid robot payload address in the device policy")
+        result["sta_mac"] = mac.lower()
+    return result
+
+
 def normalize_operator_args(scanner, action, args, policy, *, site_id=None):
-    if action not in ("ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
+    if action not in ("ap.txpower.set", "ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
         return args
     if not isinstance(args, dict):
         raise ValueError("command args must be a JSON object")
+    if action == "ap.txpower.set":
+        return _txpower_args(scanner, args, policy)
     if action == "sta.ap.associate":
         return _association_args(args, policy, site_id)
     result = dict(args)
