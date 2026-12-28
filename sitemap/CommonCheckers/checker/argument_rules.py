@@ -89,15 +89,18 @@ def check_command_arguments(
 
         # Script preflight and registration share the
         # exact same policy-backed validation as manual and scheduled delivery.
-        if row.action in ("ap.txpower.set", "ap.channel.set"):
+        if row.action in ("ap.txpower.set", "ap.channel.set", "ap.radio.set", "ap.qos.get"):
             try:
                 normalize_operator_args(row.scanner, row.action, row.args, policy)
             except ValueError as exc:
                 issues.append(_row_issue(
                     row, code="COMMAND_OPERATOR_ARGS_INVALID", message=str(exc),
-                    suggestion=("Supply band, primary channel and bandwidth in MHz."
-                                if row.action == "ap.channel.set" else
-                                "Supply band and txpower, optionally sta (robot name only)."),
+                    suggestion={
+                        "ap.radio.set": "Supply band and enabled (true or false).",
+                        "ap.qos.get": "Supply only band (2.4G, 5G or 6G).",
+                        "ap.channel.set": "Supply band, primary channel and bandwidth in MHz.",
+                        "ap.txpower.set": "Supply band and txpower, optionally sta (robot name only).",
+                    }[row.action],
                 ))
             continue
         args = row.args or {}

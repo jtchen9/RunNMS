@@ -261,6 +261,8 @@
       "ap.sta.disassociate",
       "ap.txpower.set",
       "ap.channel.set",
+      "ap.radio.set",
+      "ap.qos.get",
       "ap.traffic.enable",
       "ap.traffic.disable",
       "ap.backhaul.steer"
@@ -399,6 +401,17 @@
         "string_formats": {
           "sta": "robot_alias"
         }
+      },
+      "ap.radio.set": {
+        "allowed_keys": ["band", "enabled"],
+        "required_keys": ["band", "enabled"],
+        "string_enums": {"band": ["2.4G", "5G", "6G"]},
+        "boolean_fields": ["enabled"]
+      },
+      "ap.qos.get": {
+        "allowed_keys": ["band"],
+        "required_keys": ["band"],
+        "string_enums": {"band": ["2.4G", "5G", "6G"]}
       },
       "ap.channel.set": {
         "required_keys": ["band", "channel", "bandwidth"],

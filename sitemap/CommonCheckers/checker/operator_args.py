@@ -96,10 +96,22 @@ def _channel_args(scanner, args, policy):
 
 
 def normalize_operator_args(scanner, action, args, policy, *, site_id=None):
-    if action not in ("ap.txpower.set", "ap.channel.set", "ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
+    if action not in ("ap.txpower.set", "ap.channel.set", "ap.radio.set", "ap.qos.get", "ap.backhaul.steer", "system.shutdown", "sta.ap.associate"):
         return args
     if not isinstance(args, dict):
         raise ValueError("command args must be a JSON object")
+    if action in ("ap.radio.set", "ap.qos.get"):
+        rule = policy["argument_rules_by_category"]["ap"][action]
+        if scanner not in identity_table(policy)["aps"]:
+            raise ValueError(f"{action} requires an AP target")
+        if args.keys() != set(rule["required_keys"]):
+            raise ValueError(f"{action} requires exactly: {', '.join(rule['required_keys'])}")
+        if args["band"] not in rule["string_enums"]["band"]:
+            raise ValueError("band must be 2.4G, 5G or 6G")
+        for key in rule.get("boolean_fields", ()):
+            if type(args[key]) is not bool:
+                raise ValueError(f"{key} must be a JSON boolean (true or false)")
+        return dict(args)
     if action == "ap.txpower.set":
         return _txpower_args(scanner, args, policy)
     if action == "ap.channel.set":

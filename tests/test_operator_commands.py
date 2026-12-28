@@ -84,6 +84,18 @@ class OperatorTests(unittest.TestCase):
             dict(channel, bandwidth='40MHz'), dict(channel, sta=robot),
             dict(channel, band='2.4G', channel=1, bandwidth=80),
             dict(channel, band='6G', channel=233, bandwidth=40))]
+        for band in ('2.4G', '5G', '6G'):
+            cases.append(('ap.qos.get', dict(band=band), True))
+            for enabled in (True, False):
+                cases.append(('ap.radio.set', dict(band=band, enabled=enabled), True))
+        for action in ('ap.qos.get', 'ap.radio.set'):
+            extra = {} if action == 'ap.qos.get' else dict(enabled=True)
+            for args in (extra, dict(extra, band='5GHz'), dict(extra, band='5G', sta=robot)):
+                cases.append((action, args, False))
+        cases += [('ap.qos.get', dict(band='6G', enabled=False), False),
+                  ('ap.radio.set', dict(band='6G'), False)]
+        cases += [('ap.radio.set', dict(band='5G', enabled=v), False)
+                  for v in (0, 1, None, 'false', 'TRUE', [], {})]
         with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {
                 'config': cfg, 'm1Registry': self.env['m1Registry']}), patch.object(sys, 'path', sys.path[:]):
             source = Path(folder) / 'CommandSheet.csv'
@@ -91,7 +103,7 @@ class OperatorTests(unittest.TestCase):
                 script_csv=source, report_json=Path(folder)/'report.json', feedback_csv=None,
                 normalized_script_csv=Path(folder)/'normalized.csv')
             for action, args, expected in cases:
-                with self.subTest(args=args):
+                with self.subTest(action=action, args=args):
                     with source.open('w', newline='', encoding='utf-8') as f:
                         writer = csv.writer(f)
                         writer.writerow(CSV_COLUMNS)
@@ -108,6 +120,23 @@ class OperatorTests(unittest.TestCase):
                     if not expected:
                         self.assertEqual(offline['issues'], online['issues'])
         self.assertEqual(self.redis.writes, [])
+
+    def test_band_commands_manual(self):
+        for action, args in [('ap.radio.set', dict(band='6G', enabled=False)),
+                             ('ap.qos.get', dict(band='5G'))]:
+            for text in (True, False):
+                self.manual(action, args, 'AP3', text)
+                key, fields = self.redis.writes[-1]
+                self.assertEqual((key, fields['action']), ('cmd:AP3', action))
+                self.assertEqual(json.loads(fields['args_json']), args)
+                with self.assertRaises(HTTPException):
+                    self.manual(action, args, 'twin-scout-alpha', text)
+                with self.assertRaises(HTTPException):
+                    self.manual(action, dict(args, enabled='false'), 'AP3', text)
+                with self.assertRaises(HTTPException):
+                    self.env['_cmd_enqueue_core']('AP3', self.env['Cmd'](
+                        category='sta', action=action, args=args))
+        self.assertEqual(len(self.redis.writes), 4)
 
     def test_radio_manual_validation(self):
         args = dict(band='5G', channel=149, bandwidth=40)
@@ -140,7 +169,7 @@ class OperatorTests(unittest.TestCase):
             self.manual('ap.txpower.set', dict(band='5G', txpower=20), 'twin-scout-alpha')
         self.assertEqual(self.redis.writes, [])
 
-    def test_txpower_csv_to_ap_queue(self):
+    def test_radio_commands_csv_to_ap_queue(self):
         import csv
         import io
         from unittest.mock import patch
@@ -163,6 +192,13 @@ class OperatorTests(unittest.TestCase):
         channel = dict(band='5G', channel=149, bandwidth=40)
         writer.writerow(['AP2', 120, 'ap', 'ap.channel.set', json.dumps(channel)] + ['']*5)
         expected.append(channel)
+        actions = ['ap.txpower.set'] * 4 + ['ap.channel.set']
+        for action, args in [('ap.qos.get', dict(band='6G')),
+                             ('ap.radio.set', dict(band='6G', enabled=False)),
+                             ('ap.radio.set', dict(band='6G', enabled=True))]:
+            writer.writerow(['AP2', 60 * len(expected), 'ap', action, json.dumps(args)] + ['']*5)
+            actions.append(action)
+            expected.append(args)
         manifest = parse_registration_csv(buf.getvalue().encode())
         for cmd in manifest['commands']:
             row = ScriptRow(**{k: cmd[k] for k in ScriptRow.__annotations__})
@@ -171,9 +207,8 @@ class OperatorTests(unittest.TestCase):
         with patch.dict(sys.modules, dict(config=self.env['config'], utility=self.env['utility'],
                                           m4Commands=SimpleNamespace(**self.env))):
             ops = compile_operations(manifest, datetime(2026,12,28,10), identity)
-        self.assertEqual(len(ops), 5)
-        for (op, key, fields), want in zip(ops, expected):
-            action = 'ap.channel.set' if 'channel' in want else 'ap.txpower.set'
+        self.assertEqual(len(ops), len(expected))
+        for (op, key, fields), want, action in zip(ops, expected, actions):
             self.assertEqual((op,key,fields['action']), ('xadd','cmd:AP2',action))
             self.assertEqual(json.loads(fields['args_json']), dict(want, _experiment=identity))
 

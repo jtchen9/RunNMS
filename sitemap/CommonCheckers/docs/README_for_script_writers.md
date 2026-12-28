@@ -197,6 +197,31 @@ Experiment CSVs contain device names, timing, actions, arguments, and intended
 robot positions. Handle them as lab experiment data and use the approved
 transfer channel.
 
+## AP radio switching and QoS queries
+
+Select the target AP as scanner, category `ap`. Use the updated template and
+RunCommonCheckers. Experiment registration applies the same argument checks.
+
+| Command | J (band) | K (enabled) | L onward |
+| --- | --- | --- | --- |
+| `ap.radio.set` | 2.4G, 5G or 6G | Required TRUE or FALSE | Blank |
+| `ap.qos.get` | 2.4G, 5G or 6G | Blank | Blank |
+
+Example rows for DemoRoom AP4. Use only if the AP supports the commands and
+the selected radio is safe to disconnect. The query requests all four ACs.
+
+```csv
+AP4,0,ap,ap.qos.get,"{""band"":""5G""}",,,,,
+AP4,60,ap,ap.radio.set,"{""band"":""5G"",""enabled"":false}",,,,,
+AP4,120,ap,ap.radio.set,"{""band"":""5G"",""enabled"":true}",,,,,
+```
+
+In JSON use literal booleans. Strings and numeric flags are rejected.
+Disabling a radio affects all clients and backhaul on that band. Keep an
+independent management path. The final row is another polled command and
+cannot guarantee recovery if connectivity is lost. Verify the resulting state.
+See the [AP contract](../../../Docu/2.ap_api_contract.md) for ACK handling.
+
 ## AP channel and bandwidth (`ap.channel.set`)
 
 Select an AP as scanner. Use category `ap`. All three arguments are required.
