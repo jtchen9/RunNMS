@@ -5,7 +5,9 @@ when real firmware is agreed; dataset measurement semantics stay independent.
 """
 from pathlib import Path
 from datetime import datetime
+import csv
 import hashlib
+import io
 import json
 import tempfile
 import uuid
@@ -200,6 +202,67 @@ def export_dataset(sources, clips, output):
                 synthetic=data['dataset']['synthetic'],schema_version=SCHEMA,counts=data['dataset']['counts'])
 
 
+def _traffic_plan(sheet):
+    """Read intent only. A missing or unreadable plan cannot establish zero demand."""
+    if not sheet:
+        return [], 'unavailable'
+    commands = []
+    status = 'available'
+    try:
+        reader = csv.DictReader(io.StringIO(sheet.decode('utf-8-sig'), newline=''),
+                                skipinitialspace=True, strict=True)
+        fields = [name.strip().lower() for name in reader.fieldnames or []]
+        required = ('scanner', 't_offset_sec', 'category', 'action', 'args_json')
+        if any(fields.count(name) != 1 for name in required):
+            return [], 'unavailable'
+        reader.fieldnames = fields
+        for row in reader:
+            action = (row['action'] or '').strip().lower()
+            if action != 'traffic.session.start':
+                continue
+            scanner = (row['scanner'] or '').strip()
+            try:
+                offset = float(row['t_offset_sec'])
+                args = core.loads(row['args_json'])
+                duration = args.get('duration_sec') if isinstance(args, dict) else None
+                if (not scanner or (row['category'] or '').strip().lower() != 'traffic'
+                        or not core.number(offset) or offset < 0 or not core.number(duration)
+                        or duration <= 0 or not core.number(offset + duration)):
+                    raise ValueError
+            except (ValueError, TypeError, OverflowError):
+                status = 'partial'
+                continue
+            # Do not copy unrelated command arguments or operator-only fields.
+            keys = ('session_id', 'protocol', 'ac', 'reverse', 'duration_sec', 'bitrate',
+                    'packet_size', 'parallel', 'report_interval_sec')
+            commands.append(dict(source_row=reader.line_num, scanner=scanner, action=action,
+                                 source_offset_sec=offset, args={k: args[k] for k in keys if k in args}))
+    except (UnicodeDecodeError, csv.Error):
+        return commands, 'partial' if commands else 'unavailable'
+    return commands, status
+
+
+def _append_traffic_plan(out, source, clips):
+    commands, status = _traffic_plan(source.archive.get('command_sheet'))
+    for clip in clips:
+        if clip['session_id'] != source.session_id:
+            continue
+        for command in commands:
+            start = command['source_offset_sec']
+            overlap = core.interval_mapping(start, start + command['args']['duration_sec'], clip)
+            if overlap is None:
+                continue
+            # The scheduled start can precede the clip. Only overlap is clipped.
+            data = dict(command, session_id=source.session_id, clip_id=clip['clip_id'],
+                        dataset_offset_sec=start + clip['dataset_start_sec'] - clip['source_start_sec'],
+                        overlap=overlap)
+            key = [source.sha256, 'planned_commands', command['source_row'], clip['clip_id']]
+            out['validation_references'].append(dict(reference_id=digest(key),
+                session_id=source.session_id, kind='planned_commands', learner_input=False,
+                clock='original_experiment', data=data))
+    return status
+
+
 def build_archive_data(sources, clips):
     """Real frame adapter. Preserve AP raw evidence; no unconfirmed AP mapper.
 
@@ -280,7 +343,9 @@ def build_archive_data(sources, clips):
             for ii, session in enumerate(raw.get('iperf3_sessions') or []):
                 out['validation_references'].append(dict(reference_id=digest([s.sha256,mi,ii]),session_id=s.session_id,
                      kind='iperf3_result',learner_input=False,data=session))
-        out['capabilities'].append(dict(session_id=s.session_id,adapter='datalake-robot-association-v1',
+        plan_status = _append_traffic_plan(out, s, clips)
+        out['capabilities'].append(dict(planned_commands=plan_status,
+            session_id=s.session_id,adapter='datalake-robot-association-v1',
             robot_associations='observed' if candidates else 'no_interface_evidence',
             coverage=coverage,coverage_basis='archive frame occurrences, not independent measurements',
             ap_traffic_normalization='unavailable_pending_confirmed_mapper',

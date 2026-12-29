@@ -210,6 +210,9 @@ def read_archive(path, z):
               archive_time(docs['archive_meta']['to_time']))
     require(end > start, 'Invalid source extent')
     meta = dict(window=dict(start=start.isoformat(),end=end.isoformat()),duration_sec=(end-start).total_seconds())
+    # Retain only the sheet verified against this source manifest.
+    if 'CommandSheet.csv' in names:
+        docs['command_sheet'] = z.read('CommandSheet.csv')
     docs['manifest'] = manifest
     return Source(path,hashlib.sha256(path.read_bytes()).hexdigest(),meta,[],[],[],[],
                   docs['archive_meta'].get('device_identity_snapshot') or {},{}, {},[],docs)

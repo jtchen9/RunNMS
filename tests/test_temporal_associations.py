@@ -1,5 +1,7 @@
 """Real archive shape, manufactured evidence; never connects to an AP or Redis."""
 import copy
+import csv
+import io
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -34,13 +36,14 @@ def frame(r, t=12):
         forward_timing=dict(web_received_epoch=ORIGIN+t+.2)))
 
 
-def source_zip(path, frames):
+def source_zip(path, frames, sheet=b'not learner input\n'):
     identity=dict(site_id='Test',experiment_id='Association',session_id='S1',session_uid='S1_v1')
     meta=dict(**identity,start_at=iso(0),end_at=iso(120),to_time=iso(122))
     members={n+'.json':core.canonical(v).encode() for n,v in dict(session_meta=meta,archive_meta=meta,
         registration_meta=identity,frames=frames,measurements=[dict(raw=dict(items=[{'RSSI':'skip'}],
         ap_traffic_reports=[{'ap_id':'AP3','raw':{'bytes':123}}],iperf3_sessions=[{'session_id':'ground-truth'}]))]).items()}
-    members['CommandSheet.csv']=b'not learner input\n'
+    if sheet is not None:
+        members['CommandSheet.csv'] = sheet
     manifest=dict(schema_version='datalake-radiomap-source-v1',**identity,
         files=[dict(path=n,bytes=len(v),sha256=hashlib.sha256(v).hexdigest()) for n,v in members.items()])
     with zipfile.ZipFile(path,'w') as z:
@@ -58,6 +61,74 @@ class AssociationExportTests(unittest.TestCase):
         sources=core.load_sources([self.path])
         return export.build_data(sources,core.plan_clips(sources,clips))
     def payload(self,d):return [x for x in d['robot_associations'] if x['interface_role']=='payload']
+    def plan_data(self, sheet, clips=()):
+        source_zip(self.path, [frame(robot())], sheet)
+        sources = core.load_sources([self.path])
+        return export.build_data(sources, core.plan_clips(sources, clips))
+
+    def sheet(self, *commands):
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(['scanner', 't_offset_sec', 'category', 'action', 'args_json', '', ''])
+        writer.writerow(['robot1', 0, 'scan', 'scan.start', '{}'])
+        for offset, args in commands:
+            writer.writerow(['robot1', offset, 'traffic', 'traffic.session.start', args])
+        return buf.getvalue().encode('utf-8-sig')
+
+    def test_export_unexecuted_plan_and_keep_actual_result_separate(self):
+        args = dict(session_id='no-result', protocol='udp', ac='vi', reverse=False,
+                    bitrate='5M', duration_sec=60, packet_size=1200, parallel=1, report_interval_sec=10)
+        data = self.plan_data(self.sheet((20, json.dumps(dict(args, private='ignore')))))
+        output = self.path.with_name('out.zip')
+        export.write_package(output, data)
+        with zipfile.ZipFile(output) as z:
+            rows = list(map(json.loads, z.read('references/validation_references.jsonl').splitlines()))
+        self.assertEqual(data['capabilities'][0]['planned_commands'], 'available')
+        self.assertEqual(data['dataset']['counts']['validation_references'], 2)
+        actual, plan = rows
+        self.assertEqual(actual['kind'], 'iperf3_result')
+        self.assertEqual(actual['data'], {'session_id': 'ground-truth'})
+        self.assertEqual(plan['kind'], 'planned_commands')
+        self.assertIs(plan['learner_input'], False)
+        self.assertEqual(plan['clock'], 'original_experiment')
+        command = plan['data']
+        self.assertEqual(command['args'], args)
+        self.assertEqual(command['scanner'], 'robot1')
+        self.assertEqual(command['source_row'], 3)
+        self.assertEqual(command['session_id'], 'S1')
+        self.assertEqual(command['source_offset_sec'], 20)
+        self.assertNotIn('no-result', core.canonical(data['records']))
+
+    def test_clip_overlap_and_distinct_stable_plan_ids(self):
+        args = json.dumps(dict(session_id='A', duration_sec=60, protocol='tcp', reverse=True))
+        sheet = self.sheet((0, args), (60, args))
+        clips = [('S1', 10, 10), ('S1', 50, 10)]
+        def plans():
+            sources = core.load_sources([self.path])
+            d = export.build_data(sources, core.plan_clips(sources, clips))
+            return [r for r in d['validation_references'] if r['kind']=='planned_commands']
+        source_zip(self.path, [], sheet)
+        rows = plans()
+        self.assertEqual(rows, plans())
+        self.assertEqual(len(rows), 2)
+        self.assertNotEqual(rows[0]['reference_id'], rows[1]['reference_id'])
+        self.assertEqual([r['data']['dataset_offset_sec'] for r in rows], [-10, -40])
+        overlap = rows[1]['data']['overlap']
+        self.assertTrue(overlap['truncated_start'])
+        self.assertFalse(overlap['truncated_end'])
+        self.assertEqual((overlap['dataset_start_sec'], overlap['dataset_end_sec']), (10, 20))
+
+    def test_missing_empty_and_partial_plans(self):
+        for sheet, expected in [(None, 'unavailable'), (b'legacy', 'unavailable'),
+                                (self.sheet(), 'available')]:
+            d = self.plan_data(sheet)
+            self.assertEqual(d['capabilities'][0]['planned_commands'], expected)
+            self.assertEqual(len(d['validation_references']), 1)
+        d = self.plan_data(self.sheet((0, '{'), ('nan', '{"duration_sec":60}'),
+                                     (10, '{"duration_sec":false}'), (20, '{"duration_sec":60}')))
+        self.assertEqual(d['capabilities'][0]['planned_commands'], 'partial')
+        self.assertEqual(len(d['validation_references']), 2)
+
     def test_delayed_repeated_report_and_separate_delivery(self):
         r=robot();d=self.build([frame(r,12),frame(r,80)],[('S1',0,20)])
         rows=self.payload(d);self.assertEqual(len(rows),1);row=rows[0]
