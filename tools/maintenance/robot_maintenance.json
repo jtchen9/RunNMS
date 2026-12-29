@@ -1,4 +1,828 @@
 {
-  "failures": [],
-  "reviews": []
+  "failures": [
+    {
+      "registration_uid": "59048d6c6a1d42b7b66a2d18cbdb73eb",
+      "experiment_id": "DemoRoom_RSSI2Ant_M2S_60s.csv",
+      "stopped_at": "2026-12-28-22:44:01",
+      "robot": "twin-scout-delta",
+      "reason": "first correction too large: dpos=0.662m > 0.400m",
+      "failed_segment": [
+        [
+          3.0277260019470957,
+          10.819467965229496
+        ],
+        [
+          2.9,
+          10.8
+        ]
+      ],
+      "global_stop_reason": null,
+      "workload_at_stop": {
+        "motor": {
+          "started_at": "2026-12-18-20:08:11",
+          "last_updated_at": "2026-12-28-22:43:51",
+          "forward_m": "65.130128",
+          "backward_m": "0.0",
+          "cw_deg": "48372.218389",
+          "ccw_deg": "48371.616876",
+          "turn_motor_sec": "3146.980186",
+          "move_motor_sec": "526.816098",
+          "turn_count": "1023",
+          "move_count": "354",
+          "bump_in2out_count": "0",
+          "bump_out2in_count": "0",
+          "correction_count": "51",
+          "turn_failure_count": "1",
+          "move_failure_count": "0",
+          "collision_count": "0"
+        },
+        "wheel": {
+          "started_at": "2026-12-18-20:08:11",
+          "last_updated_at": "2026-12-28-22:43:51",
+          "forward_m": "65.130128",
+          "backward_m": "0.0",
+          "cw_deg": "48372.218389",
+          "ccw_deg": "48371.616876",
+          "turn_motor_sec": "3146.980186",
+          "move_motor_sec": "526.816098",
+          "turn_count": "1023",
+          "move_count": "354",
+          "bump_in2out_count": "0",
+          "bump_out2in_count": "0",
+          "correction_count": "51",
+          "turn_failure_count": "1",
+          "move_failure_count": "0",
+          "collision_count": "0"
+        }
+      },
+      "diagnosis": null,
+      "mechanical_failure": null,
+      "action": null
+    },
+    {
+      "registration_uid": "59048d6c6a1d42b7b66a2d18cbdb73eb",
+      "experiment_id": "DemoRoom_RSSI2Ant_M2S_60s.csv",
+      "stopped_at": "2026-12-28-22:45:23",
+      "robot": "twin-scout-bravo",
+      "reason": "first correction too large: dpos=0.462m > 0.400m",
+      "failed_segment": [
+        [
+          5.452869754765838,
+          3.9085508076539264
+        ],
+        [
+          5.5,
+          4.0
+        ]
+      ],
+      "global_stop_reason": null,
+      "workload_at_stop": {
+        "motor": {
+          "started_at": "2026-12-18-20:06:11",
+          "last_updated_at": "2026-12-28-22:45:11",
+          "forward_m": "48.77016",
+          "backward_m": "0.0",
+          "cw_deg": "43922.148683",
+          "ccw_deg": "44299.893864",
+          "turn_motor_sec": "2729.043903",
+          "move_motor_sec": "439.349156",
+          "turn_count": "917",
+          "move_count": "277",
+          "bump_in2out_count": "0",
+          "bump_out2in_count": "0",
+          "correction_count": "2",
+          "turn_failure_count": "0",
+          "move_failure_count": "0",
+          "collision_count": "0"
+        },
+        "wheel": {
+          "started_at": "2026-12-18-20:06:11",
+          "last_updated_at": "2026-12-28-22:45:11",
+          "forward_m": "48.77016",
+          "backward_m": "0.0",
+          "cw_deg": "43922.148683",
+          "ccw_deg": "44299.893864",
+          "turn_motor_sec": "2729.043903",
+          "move_motor_sec": "439.349156",
+          "turn_count": "917",
+          "move_count": "277",
+          "bump_in2out_count": "0",
+          "bump_out2in_count": "0",
+          "correction_count": "2",
+          "turn_failure_count": "0",
+          "move_failure_count": "0",
+          "collision_count": "0"
+        }
+      },
+      "diagnosis": null,
+      "mechanical_failure": null,
+      "action": null
+    }
+  ],
+  "reviews": [],
+  "workload_runs": {
+    "59048d6c6a1d42b7b66a2d18cbdb73eb": {
+      "experiment_id": "DemoRoom_RSSI2Ant_M2S_60s.csv",
+      "robots": {
+        "twin-scout-delta": {
+          "sequence": 475,
+          "totals": {
+            "forward_m": 18.4108,
+            "backward_m": 0,
+            "cw_deg": 18350.174024,
+            "ccw_deg": 17968.81833,
+            "turn_motor_sec": 1268.477505,
+            "move_motor_sec": 144.655533,
+            "turn_count": 361,
+            "move_count": 114,
+            "bump_in2out_count": 0,
+            "bump_out2in_count": 0,
+            "correction_count": 20,
+            "turn_failure_count": 1,
+            "move_failure_count": 0,
+            "collision_count": 0
+          },
+          "last_updated_at": "2026-12-28-22:43:51",
+          "accumulated": {
+            "motor": {
+              "started_at": "2026-12-18-20:08:11",
+              "last_updated_at": "2026-12-28-22:43:51",
+              "forward_m": 65.130128,
+              "backward_m": 0.0,
+              "cw_deg": 48372.218389,
+              "ccw_deg": 48371.616876,
+              "turn_motor_sec": 3146.980186,
+              "move_motor_sec": 526.816098,
+              "turn_count": 1023,
+              "move_count": 354,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 51,
+              "turn_failure_count": 1,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:08:11",
+              "last_updated_at": "2026-12-28-22:43:51",
+              "forward_m": 65.130128,
+              "backward_m": 0.0,
+              "cw_deg": 48372.218389,
+              "ccw_deg": 48371.616876,
+              "turn_motor_sec": 3146.980186,
+              "move_motor_sec": 526.816098,
+              "turn_count": 1023,
+              "move_count": 354,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 51,
+              "turn_failure_count": 1,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          },
+          "at_stop": {
+            "motor": {
+              "started_at": "2026-12-18-20:08:11",
+              "last_updated_at": "2026-12-28-22:43:51",
+              "forward_m": 65.130128,
+              "backward_m": 0.0,
+              "cw_deg": 48372.218389,
+              "ccw_deg": 48371.616876,
+              "turn_motor_sec": 3146.980186,
+              "move_motor_sec": 526.816098,
+              "turn_count": 1023,
+              "move_count": 354,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 51,
+              "turn_failure_count": 1,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:08:11",
+              "last_updated_at": "2026-12-28-22:43:51",
+              "forward_m": 65.130128,
+              "backward_m": 0.0,
+              "cw_deg": 48372.218389,
+              "ccw_deg": 48371.616876,
+              "turn_motor_sec": 3146.980186,
+              "move_motor_sec": 526.816098,
+              "turn_count": 1023,
+              "move_count": 354,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 51,
+              "turn_failure_count": 1,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          }
+        },
+        "twin-scout-echo": {
+          "sequence": 1552,
+          "totals": {
+            "forward_m": 48.763225,
+            "backward_m": 0,
+            "cw_deg": 60943.490458,
+            "ccw_deg": 61618.002475,
+            "turn_motor_sec": 3720.033562,
+            "move_motor_sec": 508.752033,
+            "turn_count": 1227,
+            "move_count": 325,
+            "bump_in2out_count": 0,
+            "bump_out2in_count": 0,
+            "correction_count": 3,
+            "turn_failure_count": 4,
+            "move_failure_count": 0,
+            "collision_count": 0
+          },
+          "last_updated_at": "2026-12-29-05:11:40",
+          "accumulated": {
+            "motor": {
+              "started_at": "2026-12-18-20:51:54",
+              "last_updated_at": "2026-12-29-05:11:40",
+              "forward_m": 87.038406,
+              "backward_m": 0.0,
+              "cw_deg": 93064.562478,
+              "ccw_deg": 93641.908045,
+              "turn_motor_sec": 5889.886825,
+              "move_motor_sec": 902.613086,
+              "turn_count": 1916,
+              "move_count": 537,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 7,
+              "turn_failure_count": 5,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:51:54",
+              "last_updated_at": "2026-12-29-05:11:40",
+              "forward_m": 87.038406,
+              "backward_m": 0.0,
+              "cw_deg": 93064.562478,
+              "ccw_deg": 93641.908045,
+              "turn_motor_sec": 5889.886825,
+              "move_motor_sec": 902.613086,
+              "turn_count": 1916,
+              "move_count": 537,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 7,
+              "turn_failure_count": 5,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          },
+          "at_stop": {
+            "motor": {
+              "started_at": "2026-12-18-20:51:54",
+              "last_updated_at": "2026-12-29-05:11:40",
+              "forward_m": 87.038406,
+              "backward_m": 0.0,
+              "cw_deg": 93064.562478,
+              "ccw_deg": 93641.908045,
+              "turn_motor_sec": 5889.886825,
+              "move_motor_sec": 902.613086,
+              "turn_count": 1916,
+              "move_count": 537,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 7,
+              "turn_failure_count": 5,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:51:54",
+              "last_updated_at": "2026-12-29-05:11:40",
+              "forward_m": 87.038406,
+              "backward_m": 0.0,
+              "cw_deg": 93064.562478,
+              "ccw_deg": 93641.908045,
+              "turn_motor_sec": 5889.886825,
+              "move_motor_sec": 902.613086,
+              "turn_count": 1916,
+              "move_count": 537,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 7,
+              "turn_failure_count": 5,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          }
+        },
+        "twin-scout-alpha": {
+          "sequence": 1873,
+          "totals": {
+            "forward_m": 67.783998,
+            "backward_m": 0,
+            "cw_deg": 68407.399532,
+            "ccw_deg": 67097.78567,
+            "turn_motor_sec": 4552.005357,
+            "move_motor_sec": 583.701228,
+            "turn_count": 1408,
+            "move_count": 465,
+            "bump_in2out_count": 0,
+            "bump_out2in_count": 0,
+            "correction_count": 12,
+            "turn_failure_count": 11,
+            "move_failure_count": 0,
+            "collision_count": 0
+          },
+          "last_updated_at": "2026-12-29-07:18:00",
+          "accumulated": {
+            "motor": {
+              "started_at": "2026-12-18-20:25:41",
+              "last_updated_at": "2026-12-29-07:18:00",
+              "forward_m": 119.007707,
+              "backward_m": 0.0,
+              "cw_deg": 97720.413423,
+              "ccw_deg": 97478.153776,
+              "turn_motor_sec": 6356.522197,
+              "move_motor_sec": 1055.125155,
+              "turn_count": 2073,
+              "move_count": 694,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 21,
+              "turn_failure_count": 11,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:04:41",
+              "last_updated_at": "2026-12-29-07:18:00",
+              "forward_m": 120.364765,
+              "backward_m": 0.0,
+              "cw_deg": 97851.626011,
+              "ccw_deg": 97639.413644,
+              "turn_motor_sec": 6366.400121,
+              "move_motor_sec": 1068.326545,
+              "turn_count": 2077,
+              "move_count": 696,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 21,
+              "turn_failure_count": 11,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          },
+          "at_stop": {
+            "motor": {
+              "started_at": "2026-12-18-20:25:41",
+              "last_updated_at": "2026-12-29-07:18:00",
+              "forward_m": 119.007707,
+              "backward_m": 0.0,
+              "cw_deg": 97720.413423,
+              "ccw_deg": 97478.153776,
+              "turn_motor_sec": 6356.522197,
+              "move_motor_sec": 1055.125155,
+              "turn_count": 2073,
+              "move_count": 694,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 21,
+              "turn_failure_count": 11,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:04:41",
+              "last_updated_at": "2026-12-29-07:18:00",
+              "forward_m": 120.364765,
+              "backward_m": 0.0,
+              "cw_deg": 97851.626011,
+              "ccw_deg": 97639.413644,
+              "turn_motor_sec": 6366.400121,
+              "move_motor_sec": 1068.326545,
+              "turn_count": 2077,
+              "move_count": 696,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 21,
+              "turn_failure_count": 11,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          }
+        },
+        "twin-scout-bravo": {
+          "sequence": 408,
+          "totals": {
+            "forward_m": 14.513028,
+            "backward_m": 0,
+            "cw_deg": 15402.724252,
+            "ccw_deg": 15988.574312,
+            "turn_motor_sec": 966.440314,
+            "move_motor_sec": 130.069256,
+            "turn_count": 312,
+            "move_count": 96,
+            "bump_in2out_count": 0,
+            "bump_out2in_count": 0,
+            "correction_count": 2,
+            "turn_failure_count": 0,
+            "move_failure_count": 0,
+            "collision_count": 0
+          },
+          "last_updated_at": "2026-12-28-22:45:11",
+          "accumulated": {
+            "motor": {
+              "started_at": "2026-12-18-20:06:11",
+              "last_updated_at": "2026-12-28-22:45:11",
+              "forward_m": 48.77016,
+              "backward_m": 0.0,
+              "cw_deg": 43922.148683,
+              "ccw_deg": 44299.893864,
+              "turn_motor_sec": 2729.043903,
+              "move_motor_sec": 439.349156,
+              "turn_count": 917,
+              "move_count": 277,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 2,
+              "turn_failure_count": 0,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:06:11",
+              "last_updated_at": "2026-12-28-22:45:11",
+              "forward_m": 48.77016,
+              "backward_m": 0.0,
+              "cw_deg": 43922.148683,
+              "ccw_deg": 44299.893864,
+              "turn_motor_sec": 2729.043903,
+              "move_motor_sec": 439.349156,
+              "turn_count": 917,
+              "move_count": 277,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 2,
+              "turn_failure_count": 0,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          },
+          "at_stop": {
+            "motor": {
+              "started_at": "2026-12-18-20:06:11",
+              "last_updated_at": "2026-12-28-22:45:11",
+              "forward_m": 48.77016,
+              "backward_m": 0.0,
+              "cw_deg": 43922.148683,
+              "ccw_deg": 44299.893864,
+              "turn_motor_sec": 2729.043903,
+              "move_motor_sec": 439.349156,
+              "turn_count": 917,
+              "move_count": 277,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 2,
+              "turn_failure_count": 0,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:06:11",
+              "last_updated_at": "2026-12-28-22:45:11",
+              "forward_m": 48.77016,
+              "backward_m": 0.0,
+              "cw_deg": 43922.148683,
+              "ccw_deg": 44299.893864,
+              "turn_motor_sec": 2729.043903,
+              "move_motor_sec": 439.349156,
+              "turn_count": 917,
+              "move_count": 277,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 2,
+              "turn_failure_count": 0,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          }
+        },
+        "twin-scout-charlie": {
+          "sequence": 2320,
+          "totals": {
+            "forward_m": 78.742919,
+            "backward_m": 0,
+            "cw_deg": 89354.977743,
+            "ccw_deg": 89291.330112,
+            "turn_motor_sec": 5849.662174,
+            "move_motor_sec": 633.737061,
+            "turn_count": 1787,
+            "move_count": 533,
+            "bump_in2out_count": 0,
+            "bump_out2in_count": 0,
+            "correction_count": 14,
+            "turn_failure_count": 4,
+            "move_failure_count": 0,
+            "collision_count": 0
+          },
+          "last_updated_at": "2026-12-29-08:27:20",
+          "accumulated": {
+            "motor": {
+              "started_at": "2026-12-18-20:07:41",
+              "last_updated_at": "2026-12-29-08:27:20",
+              "forward_m": 117.261963,
+              "backward_m": 0.0,
+              "cw_deg": 124919.99748,
+              "ccw_deg": 125823.568938,
+              "turn_motor_sec": 8041.370658,
+              "move_motor_sec": 958.71597,
+              "turn_count": 2470,
+              "move_count": 745,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 14,
+              "turn_failure_count": 6,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:07:41",
+              "last_updated_at": "2026-12-29-08:27:20",
+              "forward_m": 117.261963,
+              "backward_m": 0.0,
+              "cw_deg": 124919.99748,
+              "ccw_deg": 125823.568938,
+              "turn_motor_sec": 8041.370658,
+              "move_motor_sec": 958.71597,
+              "turn_count": 2470,
+              "move_count": 745,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 14,
+              "turn_failure_count": 6,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          },
+          "at_stop": {
+            "motor": {
+              "started_at": "2026-12-18-20:07:41",
+              "last_updated_at": "2026-12-29-08:27:20",
+              "forward_m": 117.261963,
+              "backward_m": 0.0,
+              "cw_deg": 124919.99748,
+              "ccw_deg": 125823.568938,
+              "turn_motor_sec": 8041.370658,
+              "move_motor_sec": 958.71597,
+              "turn_count": 2470,
+              "move_count": 745,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 14,
+              "turn_failure_count": 6,
+              "move_failure_count": 0,
+              "collision_count": 0
+            },
+            "wheel": {
+              "started_at": "2026-12-18-20:07:41",
+              "last_updated_at": "2026-12-29-08:27:20",
+              "forward_m": 117.261963,
+              "backward_m": 0.0,
+              "cw_deg": 124919.99748,
+              "ccw_deg": 125823.568938,
+              "turn_motor_sec": 8041.370658,
+              "move_motor_sec": 958.71597,
+              "turn_count": 2470,
+              "move_count": 745,
+              "bump_in2out_count": 0,
+              "bump_out2in_count": 0,
+              "correction_count": 14,
+              "turn_failure_count": 6,
+              "move_failure_count": 0,
+              "collision_count": 0
+            }
+          }
+        }
+      },
+      "stops": {
+        "twin-scout-delta": {
+          "at": "2026-12-28-22:44:01",
+          "reason": "robot_stop"
+        },
+        "twin-scout-bravo": {
+          "at": "2026-12-28-22:45:23",
+          "reason": "robot_stop"
+        },
+        "twin-scout-echo": {
+          "at": "2026-12-29-05:15:20",
+          "reason": "shutdown_scheduled"
+        },
+        "twin-scout-alpha": {
+          "at": "2026-12-29-07:21:30",
+          "reason": "shutdown_scheduled"
+        },
+        "twin-scout-charlie": {
+          "at": "2026-12-29-08:31:00",
+          "reason": "shutdown_scheduled"
+        },
+        "*": {
+          "at": "2026-12-29-08:29:54",
+          "reason": "experiment_end"
+        }
+      }
+    }
+  },
+  "component_totals": {
+    "twin-scout-delta": {
+      "motor": {
+        "started_at": "2026-12-18-20:08:11",
+        "last_updated_at": "2026-12-28-22:43:51",
+        "forward_m": 65.130128,
+        "backward_m": 0.0,
+        "cw_deg": 48372.218389,
+        "ccw_deg": 48371.616876,
+        "turn_motor_sec": 3146.980186,
+        "move_motor_sec": 526.816098,
+        "turn_count": 1023,
+        "move_count": 354,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 51,
+        "turn_failure_count": 1,
+        "move_failure_count": 0,
+        "collision_count": 0
+      },
+      "wheel": {
+        "started_at": "2026-12-18-20:08:11",
+        "last_updated_at": "2026-12-28-22:43:51",
+        "forward_m": 65.130128,
+        "backward_m": 0.0,
+        "cw_deg": 48372.218389,
+        "ccw_deg": 48371.616876,
+        "turn_motor_sec": 3146.980186,
+        "move_motor_sec": 526.816098,
+        "turn_count": 1023,
+        "move_count": 354,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 51,
+        "turn_failure_count": 1,
+        "move_failure_count": 0,
+        "collision_count": 0
+      }
+    },
+    "twin-scout-echo": {
+      "motor": {
+        "started_at": "2026-12-18-20:51:54",
+        "last_updated_at": "2026-12-29-05:11:40",
+        "forward_m": 87.038406,
+        "backward_m": 0.0,
+        "cw_deg": 93064.562478,
+        "ccw_deg": 93641.908045,
+        "turn_motor_sec": 5889.886825,
+        "move_motor_sec": 902.613086,
+        "turn_count": 1916,
+        "move_count": 537,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 7,
+        "turn_failure_count": 5,
+        "move_failure_count": 0,
+        "collision_count": 0
+      },
+      "wheel": {
+        "started_at": "2026-12-18-20:51:54",
+        "last_updated_at": "2026-12-29-05:11:40",
+        "forward_m": 87.038406,
+        "backward_m": 0.0,
+        "cw_deg": 93064.562478,
+        "ccw_deg": 93641.908045,
+        "turn_motor_sec": 5889.886825,
+        "move_motor_sec": 902.613086,
+        "turn_count": 1916,
+        "move_count": 537,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 7,
+        "turn_failure_count": 5,
+        "move_failure_count": 0,
+        "collision_count": 0
+      }
+    },
+    "twin-scout-alpha": {
+      "motor": {
+        "started_at": "2026-12-18-20:25:41",
+        "last_updated_at": "2026-12-29-07:18:00",
+        "forward_m": 119.007707,
+        "backward_m": 0.0,
+        "cw_deg": 97720.413423,
+        "ccw_deg": 97478.153776,
+        "turn_motor_sec": 6356.522197,
+        "move_motor_sec": 1055.125155,
+        "turn_count": 2073,
+        "move_count": 694,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 21,
+        "turn_failure_count": 11,
+        "move_failure_count": 0,
+        "collision_count": 0
+      },
+      "wheel": {
+        "started_at": "2026-12-18-20:04:41",
+        "last_updated_at": "2026-12-29-07:18:00",
+        "forward_m": 120.364765,
+        "backward_m": 0.0,
+        "cw_deg": 97851.626011,
+        "ccw_deg": 97639.413644,
+        "turn_motor_sec": 6366.400121,
+        "move_motor_sec": 1068.326545,
+        "turn_count": 2077,
+        "move_count": 696,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 21,
+        "turn_failure_count": 11,
+        "move_failure_count": 0,
+        "collision_count": 0
+      }
+    },
+    "twin-scout-bravo": {
+      "motor": {
+        "started_at": "2026-12-18-20:06:11",
+        "last_updated_at": "2026-12-28-22:45:11",
+        "forward_m": 48.77016,
+        "backward_m": 0.0,
+        "cw_deg": 43922.148683,
+        "ccw_deg": 44299.893864,
+        "turn_motor_sec": 2729.043903,
+        "move_motor_sec": 439.349156,
+        "turn_count": 917,
+        "move_count": 277,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 2,
+        "turn_failure_count": 0,
+        "move_failure_count": 0,
+        "collision_count": 0
+      },
+      "wheel": {
+        "started_at": "2026-12-18-20:06:11",
+        "last_updated_at": "2026-12-28-22:45:11",
+        "forward_m": 48.77016,
+        "backward_m": 0.0,
+        "cw_deg": 43922.148683,
+        "ccw_deg": 44299.893864,
+        "turn_motor_sec": 2729.043903,
+        "move_motor_sec": 439.349156,
+        "turn_count": 917,
+        "move_count": 277,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 2,
+        "turn_failure_count": 0,
+        "move_failure_count": 0,
+        "collision_count": 0
+      }
+    },
+    "twin-scout-charlie": {
+      "motor": {
+        "started_at": "2026-12-18-20:07:41",
+        "last_updated_at": "2026-12-29-08:27:20",
+        "forward_m": 117.261963,
+        "backward_m": 0.0,
+        "cw_deg": 124919.99748,
+        "ccw_deg": 125823.568938,
+        "turn_motor_sec": 8041.370658,
+        "move_motor_sec": 958.71597,
+        "turn_count": 2470,
+        "move_count": 745,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 14,
+        "turn_failure_count": 6,
+        "move_failure_count": 0,
+        "collision_count": 0
+      },
+      "wheel": {
+        "started_at": "2026-12-18-20:07:41",
+        "last_updated_at": "2026-12-29-08:27:20",
+        "forward_m": 117.261963,
+        "backward_m": 0.0,
+        "cw_deg": 124919.99748,
+        "ccw_deg": 125823.568938,
+        "turn_motor_sec": 8041.370658,
+        "move_motor_sec": 958.71597,
+        "turn_count": 2470,
+        "move_count": 745,
+        "bump_in2out_count": 0,
+        "bump_out2in_count": 0,
+        "correction_count": 14,
+        "turn_failure_count": 6,
+        "move_failure_count": 0,
+        "collision_count": 0
+      }
+    }
+  }
 }
