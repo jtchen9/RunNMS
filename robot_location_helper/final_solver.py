@@ -480,6 +480,18 @@ def solve_componentwise_distance_angle_yaw(
         )
 
     final_extra = dict(common_extra)
+    import numpy as np
+    # Sensitivity proxy, not a statistically calibrated confidence interval.
+    sigma = None
+    try:
+        j = best.jac
+        if np.isfinite(j).all() and np.linalg.matrix_rank(j) == 3:
+            diag = np.diag(np.linalg.inv(j.T @ j))[:2]
+            if np.isfinite(diag).all() and (diag >= 0).all():
+                sigma = np.sqrt(diag).tolist()
+    except np.linalg.LinAlgError:
+        pass
+    final_extra["sigma_xy_m"] = sigma
     final_extra.update({
         "best_optimizer_message": str(best.message),
         "initial_x_m": x0,

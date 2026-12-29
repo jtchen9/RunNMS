@@ -48,3 +48,10 @@ FINAL_CONFIG = ComponentwiseDistanceAngleYawSolverConfig(
     angle_global_weight=1.0,
     yaw_global_weight=0.75,
 )
+
+# S3 only. Never widen the regular registration screen.
+RECOVERY_FRONT_DEG = 40.0
+RECOVERY_FRONT_M = 4.0
+XY_SENSITIVITY_M = 0.10
+DISTANCE_PROBE_M = 0.05
+MAX_PROBE_SHIFT_M = 0.15

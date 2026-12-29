@@ -25,6 +25,7 @@ def _finite_float(value: Any) -> float | None:
 
 def screen_visible_tag(
     obs: Dict[str, Any],
+    *, recover=False,
 ) -> Tuple[bool, str]:
     """
     Frozen Layer-1 whole-tag screen.
@@ -62,6 +63,9 @@ def screen_visible_tag(
             return False, "front_distance_gt_5.5m"
 
         if abs(a) > FRONT_MAX_ABS_ANGLE_DEG:
+            from .config import RECOVERY_FRONT_M, RECOVERY_FRONT_DEG
+            if recover and d <= RECOVERY_FRONT_M and abs(a) <= RECOVERY_FRONT_DEG:
+                return True, "recovered"
             return False, "front_abs_angle_gt_30deg"
 
     return True, "usable"
@@ -70,6 +74,7 @@ def screen_visible_tag(
 def build_solver_sample(
     visible_tags: List[Dict[str, Any]],
     sample_uid: str,
+    *, recover=False,
 ) -> Tuple[
     Dict[str, Any],
     List[Dict[str, Any]],
@@ -95,7 +100,7 @@ def build_solver_sample(
         list(visible_tags or []),
         start=1,
     ):
-        ok, reason = screen_visible_tag(obs)
+        ok, reason = screen_visible_tag(obs, recover=recover)
 
         if not ok:
             reason_counts[reason] = (

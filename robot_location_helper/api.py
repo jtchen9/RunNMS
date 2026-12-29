@@ -108,6 +108,7 @@ def solve_robot_location(
     *,
     tag_map_path: Optional[Path | str] = None,
     sample_uid: str = "s3_live_location",
+    _recover=False,
 ) -> Dict[str, Any]:
     """
     Solve robot location from the exact normalized S3 visible-tag list.
@@ -153,6 +154,7 @@ def solve_robot_location(
     sample, layer1_rejected, reason_counts = (
         build_solver_sample(
             visible_tags=visible,
+            recover=_recover,
             sample_uid=sample_uid,
         )
     )
@@ -489,6 +491,7 @@ def solve_robot_location(
         },
 
         "diagnostics": {
+            "sigma_xy_m": final_result.extra["sigma_xy_m"],
             "pass1_to_final_shift_m":
                 pass1_to_final_shift_m,
 
@@ -516,3 +519,68 @@ def solve_robot_location(
         # Replay/debug material. S3 may ignore these.
         "component_audit": final_audit,
     }
+
+
+def solve_guarded_location(visible_tags, *, tag_map_path=None, sample_uid="s3"):
+    """One ordinary solve, optional independent distance probes and one wider solve."""
+    from .config import XY_SENSITIVITY_M, DISTANCE_PROBE_M, MAX_PROBE_SHIFT_M
+    from .observation import screen_visible_tag
+    import math
+
+    tags = list(visible_tags or [])
+
+    def solve(rows, wider):
+        return solve_robot_location(rows, sample_uid=sample_uid,
+                                    tag_map_path=tag_map_path, _recover=wider)
+
+    def assess(loc, wider):
+        info = dict(ok=bool(loc.get("location_ok")), tags=loc.get("tags_used", []),
+                    pose=[loc.get(k) for k in ("x_m", "y_m", "heading_deg")],
+                    unstable=False, max_shift_m=None)
+        if not info["ok"]:
+            info["reason"] = loc.get("detail")
+            return info
+        sigma = loc["diagnostics"]["sigma_xy_m"]
+        info.update(sigma_xy_m=sigma, narrow="NARROW_USED_TAG_BEARING_SPAN" in
+                    loc["confidence"]["warning_codes"])
+        if sigma and max(sigma) <= XY_SENSITIVITY_M:
+            return info
+        shifts = []
+        for i, tag in enumerate(tags):
+            if not screen_visible_tag(tag, recover=wider)[0] or int(tag["id"]) not in info["tags"]:
+                continue
+            for delta in (-DISTANCE_PROBE_M, DISTANCE_PROBE_M):
+                trial = tags.copy()
+                trial[i] = dict(tag, distance_m=float(tag["distance_m"]) + delta)
+                result = solve(trial, wider)
+                if not result.get("location_ok"):
+                    info.update(unstable=True, reason="probe_failed")
+                    return info
+                shifts.append(math.hypot(result["x_m"]-loc["x_m"], result["y_m"]-loc["y_m"]))
+        peak = max(shifts, default=None)
+        info.update(max_shift_m=peak, unstable=not sigma or peak is None or
+                    not math.isfinite(peak) or peak > MAX_PROBE_SHIFT_M)
+        return info
+
+    chosen = solve(tags, False)
+    first = assess(chosen, False)
+    audit = dict(initial=first, recovered=False)
+    candidates = [int(t["id"]) for t in tags
+                  if screen_visible_tag(t, recover=True)[1] == "recovered"]
+    if candidates and (not first["ok"] or first["unstable"] or first.get("narrow")):
+        alt = solve(tags, True)
+        check = assess(alt, True)
+        audit.update(candidates=candidates, wider=check)
+        if (check["ok"] and not check["unstable"] and
+                set(candidates).intersection(check["tags"]) and
+                (not first["ok"] or first["unstable"] or
+                 (not check["narrow"] and max(check["sigma_xy_m"]) <= max(first["sigma_xy_m"])))):
+            chosen = alt
+            audit["recovered"] = True
+    chosen["geometry_guard"] = audit
+    if first["unstable"] and not audit["recovered"]:
+        chosen.update(location_ok=False, detail="unstable geometry after distance probes",
+                      stationary_retry_required=True, x_m=None, y_m=None, heading_deg=None)
+        chosen["confidence"] = dict(chosen["confidence"], level="LOW",
+                                    reason_codes=["UNSTABLE_GEOMETRY"])
+    return chosen

@@ -23,6 +23,7 @@ from tools import move2scan
 from preferred_direction_helper import (
     lookup_preferred_direction,
 )
+from robot_location_helper.api import solve_guarded_location
 from robot_location_helper import (
     RareCaseLogger,
     collect_rare_case_reasons,
@@ -1221,6 +1222,11 @@ def process_s1_event(scanner: str, source: str, timer_token: Optional[str] = Non
                 _set_state(scanner, S7_STOPPED, "communication_timeout waiting for mobility report")
                 return s7stopped(scanner)
 
+            if _last_issued_source(scanner) == _GEOMETRY_RETRY:
+                _cancel_s1_timer(scanner)
+                _set_state(scanner, S7_STOPPED, "stationary geometry retry timed out")
+                return s7stopped(scanner)
+
             # No acceptable report has arrived in time -> dangerous.
             state_hash = key_state(scanner)
             old_busy_count = int(utility._hget(state_hash, "busy_count", "0") or "0")
@@ -1362,6 +1368,15 @@ def _s1_report_matches_expected_command(scanner: str) -> tuple[bool, str]:
         return False, "move2scan attempt mismatch"
     if "_m2s_token" in report_args:
         report_args = {k: v for k, v in report_args.items() if k not in ("_m2s_token", "_m2s_capture")}
+    if _last_issued_source(scanner) == _GEOMETRY_RETRY:
+        # Compare timestamps from the same robot clock, even outside move2scan.
+        try:
+            previous = float(utility._hget(key_state(scanner), "geometry_previous_finished_ts", "0"))
+            finished = float(report.get("last_command_finished_ts") or 0)
+            if not math.isfinite(finished) or not finished > previous:
+                return False, "old stationary location report"
+        except (TypeError, ValueError):
+            return False, "invalid stationary location report timestamp"
     if not expected_action:
         return False, "missing expected action"
     if report_action != expected_action:
@@ -1585,6 +1600,15 @@ def _s2_evaluate_policy(scanner: str) -> Dict[str, Any]:
         "busy_count": str(old_busy_count),
         "exec_fail_count": str(old_exec_fail_count),
     }
+
+    if issued_source == _GEOMETRY_RETRY and (
+        last_error_code or last_exec_status.lower() not in ("completed", "ok")
+        or not _latest_report_location_result_ok(scanner)
+        or (utility._hget(state_hash, "geometry_stop_required", "0") == "1"
+            and report.get("motor_stop_confirmed") is not True)
+    ):
+        return dict(status="stop", transition_to=S7_STOPPED,
+                    detail="stationary localization failed: " + (last_error_code or last_exec_status))
 
     # Macro staging/crossing/landing is strict: no busy retry, dead-spot turn,
     # accident recovery, or pose propagation may substitute for a clean report.
@@ -1979,6 +2003,7 @@ def _is_location_precondition_source(source: str) -> bool:
 
 def _is_location_recovery_source(source: str) -> bool:
     return source in (
+        _GEOMETRY_RETRY,
         "location_recovery_report",
         "location_recovery_visibility_turn",
     )
@@ -2125,13 +2150,49 @@ def _s3_dump_location_helper_data(
 
 # ===== s3solving_true_location =====
 
+_GEOMETRY_RETRY = "stationary_geometry_retry"
+
+
+def _stationary_geometry_retry(scanner):
+    """One camera-only command within the original S3 transaction.
+
+    The preview emitter rotates the move2scan token and retains the sample for
+    a non-mobility-source report.location. No S0 reset, S6 count or new scan.
+    """
+    report = _load_report_json(scanner)
+    if (_last_issued_action(scanner) != "mobility.report.location"
+            and report.get("motor_stop_confirmed") is not True):
+        _set_state(scanner, S7_STOPPED, "unstable geometry, motor stop unconfirmed")
+        return s7stopped(scanner)
+    action = "mobility.report.location"
+    state = key_state(scanner)
+    utility._hset_many(state, {
+        "geometry_previous_finished_ts": str(report.get("last_command_finished_ts") or 0),
+        "geometry_origin": _last_issued_source(scanner),
+        "geometry_stop_required": "1" if report.get("motor_stop_confirmed") is True else "0",
+    })
+    _save_last_issued_command(scanner, action=action, args={})
+    _save_outgoing_command_preview(scanner, action=action, args={}, source=_GEOMETRY_RETRY)
+    detail = "unstable geometry: one stationary location retry"
+    _set_state(scanner, S1_WAITING_REPORT, detail)
+    _start_s1_timer(scanner)
+    append_trace_event(event="stationary_geometry_retry", scanner=scanner,
+                       trace_id=_trace_active_id(scanner), data={"action": action})
+    return dict(status="retry", state=S1_WAITING_REPORT, detail=detail)
+
+
 def s3solving_true_location(scanner: str) -> Dict[str, Any]:
-    loc = _s3_solve_true_location(scanner)
+    retry = _last_issued_source(scanner) == _GEOMETRY_RETRY
+    loc = _s3_solve_true_location(scanner, guarded=True)
 
     summary = _trace_location_summary(loc)
+    summary["geometry_guard"] = loc.get("geometry_guard")
+    summary["stationary_retry"] = retry
     # Passive telemetry only; never use robot calibration in command planning.
     try:
         capture = _load_report_json(scanner).get("last_location_result") or {}
+        summary["c2"] = {r: ((capture.get(r) or {}).get("apriltag") or {}).get("c2")
+                         for r in ("front", "rear")}
         if isinstance(capture.get("movement_evidence"), dict):
             summary["movement_evidence"] = capture["movement_evidence"]
     except Exception:
@@ -2152,6 +2213,12 @@ def s3solving_true_location(scanner: str) -> Dict[str, Any]:
     )
 
     # ---------------------------------------------------------
+    if retry and not loc.get("location_ok"):
+        _set_state(scanner, S7_STOPPED, "stationary localization exhausted: " + str(loc.get("detail")))
+        return s7stopped(scanner)
+    if loc.get("stationary_retry_required"):
+        return _stationary_geometry_retry(scanner)
+
     # Case A: AprilTag solve succeeds -> update true and continue to S5
     # ---------------------------------------------------------
     if loc.get("location_ok") is True:
@@ -2173,7 +2240,8 @@ def s3solving_true_location(scanner: str) -> Dict[str, Any]:
             and utility._hget(key_state(scanner), "last_s0_command_action", "")
             == "mobility.report.location"
         )
-        if _is_location_precondition_source(issued_source) or report_only_recovery:
+        origin = utility._hget(key_state(scanner), "geometry_origin", "") if retry else issued_source
+        if _is_location_precondition_source(origin) or report_only_recovery:
             planned_before = _load_planned(scanner)
             planned_initialized = False
 
@@ -2324,7 +2392,7 @@ def s3solving_true_location(scanner: str) -> Dict[str, Any]:
     _set_state(scanner, S4_WAITING_LOCATION_RETRY, f"solve failed: {propagation_reason}")
     return run_state_machine(scanner)
 
-def _s3_solve_true_location(scanner: str) -> Dict[str, Any]:
+def _s3_solve_true_location(scanner: str, *, guarded=False) -> Dict[str, Any]:
     """
     S3 keeps report loading and normalized AprilTag extraction.
     robot_location_helper owns tag-map loading and pose solving.
@@ -2338,7 +2406,9 @@ def _s3_solve_true_location(scanner: str) -> Dict[str, Any]:
         visible,
     )
 
-    loc = solve_robot_location(
+    # Registration calls this helper without the runtime guard.
+    solver = solve_guarded_location if guarded else solve_robot_location
+    loc = solver(
         visible_tags=visible,
         sample_uid=f"s3_{scanner}_{utility.local_ts()}",
     )
@@ -2433,7 +2503,7 @@ def _s3_extract_visible_tags(scanner: str) -> list[Dict[str, Any]]:
                     angle_deg_cw,
 
                 "yaw_deg":
-                    float(pose["yaw_deg"]),
+                    float(pose["yaw_deg"]) if pose.get("yaw_deg") is not None else None,
 
                 "bearing_robot_deg_ccw":
                     utility._wrap_angle_deg(
