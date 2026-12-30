@@ -354,6 +354,7 @@ def build_archive_data(sources, clips):
             coverage=coverage,coverage_basis='archive frame occurrences, not independent measurements',
             ap_traffic_normalization='v3_wireless_and_radio' if projected else 'unavailable',
             normalized_ap_minutes=projected,
+            h12_evidence='candidate_pairs_and_tid_audits' if projected else 'unavailable',
             **topology,
             association_interpretation='snapshot_only_no_assumed_hold'))
         for c in (x for x in clips if x['session_id'] == s.session_id):

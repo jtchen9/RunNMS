@@ -63,6 +63,29 @@ def _counter(x):
     return core.number(x) and x >= 0
 
 
+def _shares(peer, side):
+    """Audit minute TID coverage without allocating bytes or modifying measured counts."""
+    tid = peer.get('tid_packets') or {}
+    stats = tid.get(side) or {}
+    diff = stats.get('difference_to_total')
+    by_tid = stats.get('by_tid')
+    ac = stats.get('by_ac') or {}
+    result = dict(method='h12_packet_share', difference_to_total=diff,
+                  tid_total=None, eligible=False, reason='missing_or_invalid_tid')
+    if (tid.get('valid') is not True or peer.get('counter_reset') is not False
+            or not isinstance(by_tid, dict) or type(diff) is not int
+            or set(ac) != {'VO','VI','BE','BK'}
+            or any(type(n) is not int or n < 0 for n in (*by_tid.values(), *ac.values()))):
+        return result
+    total = sum(by_tid.values())
+    result['tid_total'] = total
+    if diff or total != sum(ac.values()) or by_tid.get('16', 0):
+        result['reason'] = 'unreconciled_tid'
+    else:
+        result.update(eligible=True, reason=None)
+    return result
+
+
 class _Minute:
     def __init__(self, source, out, clips, record, raw, origin, grid):
         self.out, self.source, self.record = out, source, record
@@ -73,7 +96,7 @@ class _Minute:
         self.groups = self.raw.get('counter_groups') or {}
 
     def emit(self, identity, path, metric, value, unit, population, group,
-             entry=None, pair=None, quality=None):
+             entry=None, pair=None, quality=None, shares=None):
         minute = entry is None
         if minute:
             entry = dict(status='ok' if self.complete else 'partial', spans=1,
@@ -131,6 +154,14 @@ class _Minute:
                        usable_for_learning=q == 'valid' and not clipped)
             if pair:
                 row.update(pair_id=_id(report, pair), population_match=False)
+                # Nominate a candidate only. RunPDT checks the other half and
+                # applies the selected header time. A candidate is never a match.
+                if q == 'valid' and not clipped and value > 0 and (
+                        identity.get('interface_role') == 'payload' or stream == 'radio_observations'):
+                    row['h12_candidate'] = ('radio_tx' if stream == 'radio_observations'
+                                            else 'peer_rx')
+            if shares is not None and identity['interface_role'] == 'payload':
+                row['h12_packet_audit'] = shares
             self.out[stream].append(row)
             if q != 'valid' or clipped:
                 self.out['quality'].append(dict(clip_id=cid, source_record_id=rid,
@@ -195,10 +226,11 @@ class _Minute:
             # Packet observations only. Do not turn gateway labels into wireless queues.
             counts = (tid.get(side) or {}).get('by_ac') or {}
             if counts:
+                shares = _shares(peer, side)
                 for ac in ('VO','VI','BE','BK'):
                     self.emit(dict(ident, category=ac, counting_point='wireless_tid'),
                               path+'/tid_packets/'+side+'/by_ac/'+ac, 'packets', counts.get(ac),
-                              'packets', 'wireless MSDU by AC', group,
+                              'packets', 'wireless MSDU by AC', group, shares=shares,
                               quality=('reset' if peer.get('counter_reset') else
                                        None if tid.get('valid') is True else 'unavailable'))
         counters = (peer.get('htt') or {}).get('counters') or {}
