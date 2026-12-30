@@ -631,6 +631,14 @@
           "reason": "experiment_end"
         }
       }
+    },
+    "5a93e463e4ca49d08de4b1f2e8f483a1": {
+      "stops": {
+        "*": {
+          "at": "2026-12-31-01:56:30",
+          "reason": "experiment_end"
+        }
+      }
     }
   },
   "component_totals": {

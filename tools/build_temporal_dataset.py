@@ -1,8 +1,8 @@
 """Build a synchronized temporal dataset offline. Edit __main__, Run in VS Code.
 
 Input: synthetic AP fixture ZIP or real DataLake dataset-source ZIP.
-Real sources currently normalize robot association only; AP evidence is kept raw.
-This does not certify a real AP traffic mapper or produce risk-ready traffic input.
+Real sources normalize robot associations and AP v3 counters. Raw evidence is retained.
+Topology and per-AC wireless byte estimation are separate integration steps.
 No hardware, Redis or network access. Standard library only.
 """
 import json

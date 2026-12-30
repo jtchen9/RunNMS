@@ -104,116 +104,13 @@
     }
   },
   "active": {
-    "registration_uid": "59048d6c6a1d42b7b66a2d18cbdb73eb",
-    "registered_at": "2026-12-28-20:18:43",
+    "registration_uid": "5a93e463e4ca49d08de4b1f2e8f483a1",
+    "registered_at": "2026-12-31-01:52:18",
     "participants": [
-      "twin-scout-alpha",
-      "twin-scout-bravo",
-      "twin-scout-charlie",
-      "twin-scout-delta",
-      "twin-scout-echo"
+      "twin-scout-julia"
     ],
     "profile": "heavy",
-    "readings": {
-      "twin-scout-alpha": {
-        "percent": 40.171875,
-        "measured_at": "2026-12-29-07:21:30",
-        "rate_anchor": {
-          "percent": 40.171875,
-          "measured_at": "2026-12-29-07:21:30"
-        }
-      },
-      "twin-scout-bravo": {
-        "percent": 79.265625,
-        "measured_at": "2026-12-28-22:46:30",
-        "rate_anchor": {
-          "percent": 79.265625,
-          "measured_at": "2026-12-28-22:46:30"
-        }
-      },
-      "twin-scout-charlie": {
-        "percent": 34.0,
-        "measured_at": "2026-12-29-08:31:00",
-        "rate_anchor": {
-          "percent": 34.0,
-          "measured_at": "2026-12-29-08:31:00"
-        }
-      },
-      "twin-scout-delta": {
-        "percent": 83.30729166666667,
-        "measured_at": "2026-12-28-22:45:10",
-        "rate_anchor": {
-          "percent": 83.30729166666667,
-          "measured_at": "2026-12-28-22:45:10"
-        }
-      },
-      "twin-scout-echo": {
-        "percent": 33.114583333333336,
-        "measured_at": "2026-12-29-05:15:20",
-        "rate_anchor": {
-          "percent": 33.114583333333336,
-          "measured_at": "2026-12-29-05:15:20"
-        }
-      }
-    },
-    "cutoffs": {},
-    "final_readings": {
-      "twin-scout-alpha": {
-        "at": "2026-12-29-07:21:30",
-        "measured_at": "2026-12-29-08:31:00",
-        "percent": 38.0,
-        "standby_hours": 1.1583,
-        "reason": "shutdown_scheduled",
-        "standby_drop_estimate": 2.171875,
-        "estimated_cutoff_percent": 40.171875,
-        "rate_updated": true,
-        "rate_percent_per_hour": 5.144497950562024
-      },
-      "twin-scout-bravo": {
-        "at": "2026-12-28-22:46:30",
-        "measured_at": "2026-12-29-08:31:00",
-        "percent": 61.0,
-        "standby_hours": 9.7417,
-        "reason": "shutdown_scheduled",
-        "standby_drop_estimate": 18.265625,
-        "estimated_cutoff_percent": 79.265625,
-        "rate_updated": true,
-        "rate_percent_per_hour": 6.794152475470847
-      },
-      "twin-scout-charlie": {
-        "at": "2026-12-29-08:31:00",
-        "measured_at": "2026-12-29-08:31:00",
-        "percent": 34.0,
-        "standby_hours": 0.0,
-        "reason": "shutdown_scheduled",
-        "standby_drop_estimate": 0.0,
-        "estimated_cutoff_percent": 34.0,
-        "rate_updated": true,
-        "rate_percent_per_hour": 5.1619364089491775
-      },
-      "twin-scout-delta": {
-        "at": "2026-12-28-22:45:10",
-        "measured_at": "2026-12-29-08:31:00",
-        "percent": 65.0,
-        "standby_hours": 9.7639,
-        "reason": "shutdown_scheduled",
-        "standby_drop_estimate": 18.307291666666668,
-        "estimated_cutoff_percent": 83.30729166666667,
-        "rate_updated": true,
-        "rate_percent_per_hour": 5.609849778081255
-      },
-      "twin-scout-echo": {
-        "at": "2026-12-29-05:15:20",
-        "measured_at": "2026-12-29-08:31:00",
-        "percent": 27.0,
-        "standby_hours": 3.2611,
-        "reason": "shutdown_scheduled",
-        "standby_drop_estimate": 6.114583333333333,
-        "estimated_cutoff_percent": 33.114583333333336,
-        "rate_updated": true,
-        "rate_percent_per_hour": 7.031322794049135
-      }
-    }
+    "readings": {}
   },
   "rate_history": {
     "twin-scout-alpha": {

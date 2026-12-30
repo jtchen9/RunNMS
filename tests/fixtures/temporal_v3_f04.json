@@ -1,0 +1,611 @@
+{
+  "archive_sha256": "d7833eed05739baca9431709593d15999a99469634abd042a8b7b07b3fbf5785",
+  "ap_reports": [
+    {
+      "ap_id": "AP2",
+      "raw": {
+        "format_version": 3,
+        "device_name": "AP2",
+        "time_start_utc": "2026-12-30T06:24:00.028Z",
+        "time_end_utc": "2026-12-30T06:25:00.022Z",
+        "windows_10s": [
+          {
+            "end_utc": "2026-12-30T06:24:10.021Z",
+            "nominal_end_utc": "2026-12-30T06:24:10.000Z",
+            "nominal_start_utc": "2026-12-30T06:24:00.000Z",
+            "start_utc": "2026-12-30T06:24:00.028Z",
+            "window": 0
+          },
+          {
+            "end_utc": "2026-12-30T06:24:20.022Z",
+            "nominal_end_utc": "2026-12-30T06:24:20.000Z",
+            "nominal_start_utc": "2026-12-30T06:24:10.000Z",
+            "start_utc": "2026-12-30T06:24:10.021Z",
+            "window": 1
+          },
+          {
+            "end_utc": "2026-12-30T06:24:30.034Z",
+            "nominal_end_utc": "2026-12-30T06:24:30.000Z",
+            "nominal_start_utc": "2026-12-30T06:24:20.000Z",
+            "start_utc": "2026-12-30T06:24:20.022Z",
+            "window": 2
+          },
+          {
+            "end_utc": "2026-12-30T06:24:40.023Z",
+            "nominal_end_utc": "2026-12-30T06:24:40.000Z",
+            "nominal_start_utc": "2026-12-30T06:24:30.000Z",
+            "start_utc": "2026-12-30T06:24:30.034Z",
+            "window": 3
+          },
+          {
+            "end_utc": "2026-12-30T06:24:50.030Z",
+            "nominal_end_utc": "2026-12-30T06:24:50.000Z",
+            "nominal_start_utc": "2026-12-30T06:24:40.000Z",
+            "start_utc": "2026-12-30T06:24:40.023Z",
+            "window": 4
+          },
+          {
+            "end_utc": "2026-12-30T06:25:00.022Z",
+            "nominal_end_utc": "2026-12-30T06:25:00.000Z",
+            "nominal_start_utc": "2026-12-30T06:24:50.000Z",
+            "start_utc": "2026-12-30T06:24:50.030Z",
+            "window": 5
+          }
+        ],
+        "complete": true,
+        "counter_groups": {
+          "gateway": {
+            "counter_reset": false,
+            "interval_s": 59.981,
+            "reason": null,
+            "valid": true
+          },
+          "peers": {
+            "counter_reset": false,
+            "interval_s": 59.994,
+            "reason": null,
+            "valid": true
+          }
+        },
+        "peers": [
+          {
+            "peer_type": "station",
+            "link_id": 0,
+            "radio": "ath12k_hw1",
+            "interface": "wlan1.2",
+            "peer_mac": "20:bd:1d:d9:4f:72",
+            "increments_10s": [
+              {
+                "duration_s": 9.993,
+                "rx_bytes": 0,
+                "rx_packets": 0,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 6561138,
+                "tx_packets": 5199,
+                "window": 0
+              },
+              {
+                "duration_s": 10.001,
+                "rx_bytes": 316,
+                "rx_packets": 2,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 6580186,
+                "tx_packets": 5215,
+                "window": 1
+              },
+              {
+                "duration_s": 10.012,
+                "rx_bytes": 62,
+                "rx_packets": 1,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 6583916,
+                "tx_packets": 5218,
+                "window": 2
+              },
+              {
+                "duration_s": 9.989,
+                "rx_bytes": 560,
+                "rx_packets": 2,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 6557352,
+                "tx_packets": 5196,
+                "window": 3
+              },
+              {
+                "duration_s": 10.007,
+                "rx_bytes": 0,
+                "rx_packets": 0,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 6586378,
+                "tx_packets": 5219,
+                "window": 4
+              },
+              {
+                "duration_s": 9.992,
+                "rx_bytes": 474,
+                "rx_packets": 3,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 6564986,
+                "tx_packets": 5203,
+                "window": 5
+              }
+            ],
+            "tid_packets": {
+              "rx": {
+                "by_ac": {
+                  "BE": 8,
+                  "BK": 0,
+                  "VI": 0,
+                  "VO": 0
+                },
+                "by_tid": {
+                  "0": 8
+                },
+                "difference_to_total": 0
+              },
+              "tx": {
+                "by_ac": {
+                  "BE": 31250,
+                  "BK": 0,
+                  "VI": 0,
+                  "VO": 0
+                },
+                "by_tid": {
+                  "0": 31249,
+                  "3": 1
+                },
+                "difference_to_total": 0
+              },
+              "valid": true
+            },
+            "counter_reset": false,
+            "htt": {
+              "counters": {
+                "counter_reset": false,
+                "interval_s": 59.983,
+                "peer_rx_active_dur_ms": 2,
+                "peer_tx_active_dur_ms": 3341,
+                "reason": null,
+                "rx_bw": {
+                  "160": 0,
+                  "20": 3,
+                  "320": 0,
+                  "40": 0,
+                  "80": 18
+                },
+                "valid": true
+              }
+            }
+          }
+        ],
+        "radios": [
+          {
+            "radio": "ath12k_hw1",
+            "band": "5g",
+            "freq_mhz": 5180,
+            "channel": 36,
+            "channel_width_mhz": 80,
+            "channel_time_10s": [
+              {
+                "active_ms": 9994,
+                "busy_ms": 5316,
+                "duration_s": 9.964,
+                "rx_ms": 68,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 830,
+                "window": 0
+              },
+              {
+                "active_ms": 9994,
+                "busy_ms": 4935,
+                "duration_s": 10.013,
+                "rx_ms": 77,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 843,
+                "window": 1
+              },
+              {
+                "active_ms": 9994,
+                "busy_ms": 4819,
+                "duration_s": 10.05,
+                "rx_ms": 68,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 691,
+                "window": 2
+              },
+              {
+                "active_ms": 9995,
+                "busy_ms": 5070,
+                "duration_s": 9.938,
+                "rx_ms": 65,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 715,
+                "window": 3
+              },
+              {
+                "active_ms": 9994,
+                "busy_ms": 5316,
+                "duration_s": 10.045,
+                "rx_ms": 69,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 819,
+                "window": 4
+              },
+              {
+                "active_ms": 9994,
+                "busy_ms": 5075,
+                "duration_s": 9.958,
+                "rx_ms": 71,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 812,
+                "window": 5
+              }
+            ],
+            "counter_groups": {
+              "channel_time": {
+                "counter_reset": false,
+                "interval_s": 59.968,
+                "reason": null,
+                "valid": true
+              },
+              "pdev_tx": {
+                "counter_reset": false,
+                "interval_s": 59.984,
+                "reason": null,
+                "valid": true
+              },
+              "rx_rate": {
+                "counter_reset": false,
+                "interval_s": 59.984,
+                "reason": null,
+                "valid": true
+              },
+              "tx_rate": {
+                "counter_reset": false,
+                "interval_s": 59.984,
+                "reason": null,
+                "valid": true
+              }
+            },
+            "tx": {
+              "ppdus_tried_total": {
+                "includes_management": true,
+                "includes_retries": true,
+                "type": "measured",
+                "value": 9110
+              },
+              "ppdu_duration_sum_us": {
+                "fail": 1481664,
+                "source": "htt TX PPDU duration stats",
+                "success": 3212627,
+                "type": "measured",
+                "value": 4694291
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "ap_id": "AP2",
+      "raw": {
+        "format_version": 3,
+        "device_name": "AP2",
+        "time_start_utc": "2026-12-30T06:28:00.022Z",
+        "time_end_utc": "2026-12-30T06:29:00.029Z",
+        "windows_10s": [
+          {
+            "end_utc": "2026-12-30T06:28:10.024Z",
+            "nominal_end_utc": "2026-12-30T06:28:10.000Z",
+            "nominal_start_utc": "2026-12-30T06:28:00.000Z",
+            "start_utc": "2026-12-30T06:28:00.022Z",
+            "window": 0
+          },
+          {
+            "end_utc": "2026-12-30T06:28:20.021Z",
+            "nominal_end_utc": "2026-12-30T06:28:20.000Z",
+            "nominal_start_utc": "2026-12-30T06:28:10.000Z",
+            "start_utc": "2026-12-30T06:28:10.024Z",
+            "window": 1
+          },
+          {
+            "end_utc": "2026-12-30T06:28:30.022Z",
+            "nominal_end_utc": "2026-12-30T06:28:30.000Z",
+            "nominal_start_utc": "2026-12-30T06:28:20.000Z",
+            "start_utc": "2026-12-30T06:28:20.021Z",
+            "window": 2
+          },
+          {
+            "end_utc": "2026-12-30T06:28:40.022Z",
+            "nominal_end_utc": "2026-12-30T06:28:40.000Z",
+            "nominal_start_utc": "2026-12-30T06:28:30.000Z",
+            "start_utc": "2026-12-30T06:28:30.022Z",
+            "window": 3
+          },
+          {
+            "end_utc": "2026-12-30T06:28:50.022Z",
+            "nominal_end_utc": "2026-12-30T06:28:50.000Z",
+            "nominal_start_utc": "2026-12-30T06:28:40.000Z",
+            "start_utc": "2026-12-30T06:28:40.022Z",
+            "window": 4
+          },
+          {
+            "end_utc": "2026-12-30T06:29:00.029Z",
+            "nominal_end_utc": "2026-12-30T06:29:00.000Z",
+            "nominal_start_utc": "2026-12-30T06:28:50.000Z",
+            "start_utc": "2026-12-30T06:28:50.022Z",
+            "window": 5
+          }
+        ],
+        "complete": true,
+        "counter_groups": {
+          "gateway": {
+            "counter_reset": false,
+            "interval_s": 60.078,
+            "reason": null,
+            "valid": true
+          },
+          "peers": {
+            "counter_reset": false,
+            "interval_s": 60.007,
+            "reason": null,
+            "valid": true
+          }
+        },
+        "peers": [
+          {
+            "peer_type": "station",
+            "link_id": 0,
+            "radio": "ath12k_hw1",
+            "interface": "wlan1.2",
+            "peer_mac": "20:bd:1d:d9:4f:72",
+            "increments_10s": [
+              {
+                "duration_s": 10.002,
+                "rx_bytes": 6568744,
+                "rx_packets": 5206,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 0,
+                "tx_packets": 0,
+                "window": 0
+              },
+              {
+                "duration_s": 9.998,
+                "rx_bytes": 6579306,
+                "rx_packets": 5215,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 118,
+                "tx_packets": 1,
+                "window": 1
+              },
+              {
+                "duration_s": 10.0,
+                "rx_bytes": 6570096,
+                "rx_packets": 5208,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 124,
+                "tx_packets": 2,
+                "window": 2
+              },
+              {
+                "duration_s": 10.0,
+                "rx_bytes": 6549140,
+                "rx_packets": 5192,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 86,
+                "tx_packets": 1,
+                "window": 3
+              },
+              {
+                "duration_s": 10.0,
+                "rx_bytes": 6601652,
+                "rx_packets": 5232,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 0,
+                "tx_packets": 0,
+                "window": 4
+              },
+              {
+                "duration_s": 10.007,
+                "rx_bytes": 6537438,
+                "rx_packets": 5181,
+                "spans": 1,
+                "status": "ok",
+                "tx_bytes": 0,
+                "tx_packets": 0,
+                "window": 5
+              }
+            ],
+            "tid_packets": {
+              "rx": {
+                "by_ac": {
+                  "BE": 31234,
+                  "BK": 0,
+                  "VI": 0,
+                  "VO": 0
+                },
+                "by_tid": {
+                  "0": 31234
+                },
+                "difference_to_total": 0
+              },
+              "tx": {
+                "by_ac": {
+                  "BE": 4,
+                  "BK": 0,
+                  "VI": 0,
+                  "VO": 0
+                },
+                "by_tid": {
+                  "0": 2,
+                  "3": 2
+                },
+                "difference_to_total": 0
+              },
+              "valid": true
+            },
+            "counter_reset": false,
+            "htt": {
+              "counters": {
+                "counter_reset": false,
+                "interval_s": 60.085,
+                "peer_rx_active_dur_ms": 1768,
+                "peer_tx_active_dur_ms": 2,
+                "reason": null,
+                "rx_bw": {
+                  "160": 0,
+                  "20": 16,
+                  "320": 0,
+                  "40": 1751,
+                  "80": 16552
+                },
+                "valid": true
+              }
+            }
+          }
+        ],
+        "radios": [
+          {
+            "radio": "ath12k_hw1",
+            "band": "5g",
+            "freq_mhz": 5180,
+            "channel": 36,
+            "channel_width_mhz": 80,
+            "channel_time_10s": [
+              {
+                "active_ms": 9995,
+                "busy_ms": 5016,
+                "duration_s": 10.013,
+                "rx_ms": 334,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 464,
+                "window": 0
+              },
+              {
+                "active_ms": 9994,
+                "busy_ms": 5322,
+                "duration_s": 9.995,
+                "rx_ms": 334,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 685,
+                "window": 1
+              },
+              {
+                "active_ms": 9994,
+                "busy_ms": 4945,
+                "duration_s": 9.994,
+                "rx_ms": 388,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 522,
+                "window": 2
+              },
+              {
+                "active_ms": 9994,
+                "busy_ms": 5077,
+                "duration_s": 9.998,
+                "rx_ms": 437,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 476,
+                "window": 3
+              },
+              {
+                "active_ms": 9995,
+                "busy_ms": 5611,
+                "duration_s": 10.001,
+                "rx_ms": 478,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 668,
+                "window": 4
+              },
+              {
+                "active_ms": 9994,
+                "busy_ms": 5151,
+                "duration_s": 10.022,
+                "rx_ms": 372,
+                "source": "survey",
+                "spans": 1,
+                "status": "ok",
+                "tx_ms": 544,
+                "window": 5
+              }
+            ],
+            "counter_groups": {
+              "channel_time": {
+                "counter_reset": false,
+                "interval_s": 60.024,
+                "reason": null,
+                "valid": true
+              },
+              "pdev_tx": {
+                "counter_reset": false,
+                "interval_s": 60.093,
+                "reason": null,
+                "valid": true
+              },
+              "rx_rate": {
+                "counter_reset": false,
+                "interval_s": 60.096,
+                "reason": null,
+                "valid": true
+              },
+              "tx_rate": {
+                "counter_reset": false,
+                "interval_s": 60.095,
+                "reason": null,
+                "valid": true
+              }
+            },
+            "tx": {
+              "ppdus_tried_total": {
+                "includes_management": true,
+                "includes_retries": true,
+                "type": "measured",
+                "value": 3211
+              },
+              "ppdu_duration_sum_us": {
+                "fail": 1024010,
+                "source": "htt TX PPDU duration stats",
+                "success": 1060685,
+                "type": "measured",
+                "value": 2084695
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

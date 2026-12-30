@@ -1,8 +1,7 @@
 """Synchronized temporal source loading and ordered clips (standard library).
 
-AP traffic normalization uses fixture-ap-contract-v0 until feasibility is confirmed.
-Real DataLake archives support independent robot association evidence and raw AP
-retention; they never impersonate the provisional AP measurement schema.
+Real AP v3 projection lives in temporal_ap_v3. The provisional AP schema is
+reserved for synthetic fixtures. Raw evidence remains available for both paths.
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
