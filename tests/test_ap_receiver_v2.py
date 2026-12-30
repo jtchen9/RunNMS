@@ -33,6 +33,49 @@ class ReceiverTests(unittest.TestCase):
         response=self.client.post('/ap/traffic/AP6',json=body)
         self.assertEqual(response.status_code,200,response.text);self.assertEqual(self.stored(),body)
         self.assertEqual(response.json()['record_count'],2)
+    def test_v3_controller_reports_round_trip(self):
+        sample = Path(__file__).with_name("fixtures") / "ap_samples.json"
+        first, second = json.loads(sample.read_text(encoding="utf-8"))["traffic_reports"]
+        self.assertEqual(first["time_end_utc"], second["time_start_utc"])
+        for report in (first, second):
+            self.assertEqual(report["format_version"], 3)
+            self.assertEqual(len(report["windows_10s"]), 6)
+            result = self.client.post("/ap/traffic/AP1", json=report)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(self.stored(), report)
+            count = sum(len(p["records"]) for p in report["peers"])
+            self.assertEqual(result.json()["record_count"], count)
+            self.assertEqual(self.redis.xadd.call_args.args[1]["record_count"], str(count))
+            self.assertEqual(self.redis.hset.call_args.kwargs["mapping"]["last_ap_record_count"], str(count))
+        self.assertEqual(self.redis.xadd.call_count, 2)
+
+    def test_v3_partial_agent_preserves_missing_reset_and_recovery(self):
+        # Constructed edge case. The captured reports are both from a controller.
+        body = dict(self.times, format_version=3, complete=False, gateway_stations=None,
+                    radios=[{"channel_time_10s":[{"status":"reset", "active_ms":None}]}],
+                    peers=[{"records":[], "increments_10s":[
+                        {"window":0, "status":"missing", "tx_bytes":None},
+                        {"window":1, "status":"ok", "tx_bytes":0, "duration_s":20, "spans":2}]}],
+                    departed_peers=[{"increments_10s":[]}], future={"raw":[None,False,0]})
+        result = self.client.post("/ap/traffic/AP6", json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["record_count"], 0)
+        self.assertEqual(self.stored(), body)
+
+    def test_reject_unknown_versions_and_malformed_peer_envelopes(self):
+        for version in (True, 0, 4, "3", 3.0, None):
+            body = dict(self.times, format_version=version, radios=[], peers=[])
+            self.assertEqual(self.client.post("/ap/traffic/AP1", json=body).status_code, 422)
+        for peers in (None, [None], [{"records":None}], [{"records":[1]}]):
+            body = dict(self.times, format_version=3, radios=[], peers=peers)
+            self.assertEqual(self.client.post("/ap/traffic/AP1", json=body).status_code, 422)
+        self.redis.xadd.assert_not_called()
+
+    def test_explicit_version_one(self):
+        body = dict(self.times, format_version=1, records=[])
+        self.assertEqual(self.client.post("/ap/traffic/AP1", json=body).status_code, 200)
+        self.assertEqual(self.stored(), body)
+
     def test_legacy_preserved(self):
         body=dict(self.times,records=[{'sta_mac':'aa','ac':'BK','avg_frame_duration_us':48.8,'frame_count':3,'future':None}])
         self.assertEqual(self.client.post('/ap/traffic/AP1',json=body).status_code,200)

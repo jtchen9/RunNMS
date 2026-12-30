@@ -868,6 +868,7 @@
         }
       }
     },
+<<<<<<< HEAD
     "2267d9a152744a4dbf10886d870ae5f8": {
       "experiment_id": "DemoRoom_ABC2_Check5",
       "robots": {
@@ -1889,6 +1890,15 @@
           "reason": "shutdown_scheduled"
         }
       }
+=======
+    "5a93e463e4ca49d08de4b1f2e8f483a1": {
+      "stops": {
+        "*": {
+          "at": "2026-12-31-01:56:30",
+          "reason": "experiment_end"
+        }
+      }
+>>>>>>> 0d9099d7db2dcac290ddb33903362026b21c8460
     }
   },
   "component_totals": {

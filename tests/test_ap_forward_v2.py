@@ -32,6 +32,17 @@ class ForwardTests(unittest.TestCase):
         self.post=patch.object(self.m.requests,'post',return_value=self.response).start();self.addCleanup(patch.stopall)
     def put(self,ap,xid,raw):self.r.streams.setdefault('ap:'+ap,[]).append((xid,{'payload_text':json.dumps(raw)}))
     def bodies(self):return [json.loads(c.kwargs['data']) for c in self.post.call_args_list]
+    def test_v3_controller_reports_are_forwarded_intact_in_order(self):
+        sample = Path(__file__).with_name("fixtures") / "ap_samples.json"
+        reports = json.loads(sample.read_text(encoding="utf-8"))["traffic_reports"]
+        for i, report in enumerate(reports):
+            self.put("AP1", str(i), report)
+        result = self.m._upload_ap_reports_once()
+        self.assertEqual(result["sent_ap_traffic_reports"], 2)
+        self.assertEqual(result["ap_upload_oversized"], [])
+        self.assertEqual([b["ap_traffic_reports"][0]["raw"] for b in self.bodies()], reports)
+        self.assertEqual(self.r.deleted, [("ap:AP1", "0"), ("ap:AP1", "1")])
+
     def test_large_nested_report_is_lossless(self):
         raw={'format_version':2,'radios':[{'unknown':None}],'peers':[],'padding':'漢'*45000}
         self.put('AP6','1',raw);res=self.m._upload_ap_reports_once()
