@@ -13,6 +13,7 @@ import uuid
 import zipfile
 import temporal_dataset_core as core
 import temporal_ap_v3
+import temporal_ap_topology
 
 SCHEMA = 'autolab-temporal-dataset-v2'
 METADATA = ('dataset','clips','sources','quality','capabilities')
@@ -343,8 +344,9 @@ def build_archive_data(sources, clips):
             for ii, session in enumerate(raw.get('iperf3_sessions') or []):
                 out['validation_references'].append(dict(reference_id=digest([s.sha256,mi,ii]),session_id=s.session_id,
                      kind='iperf3_result',learner_input=False,data=session))
-        projected = temporal_ap_v3.normalize(s, [c for c in clips if c['session_id'] == s.session_id],
-                                               records, out)
+        session_clips = [c for c in clips if c['session_id'] == s.session_id]
+        projected = temporal_ap_v3.normalize(s, session_clips, records, out)
+        topology = temporal_ap_topology.normalize(s, session_clips, records, out)
         plan_status = _append_traffic_plan(out, s, clips)
         out['capabilities'].append(dict(planned_commands=plan_status,
             session_id=s.session_id,adapter='datalake-robot-association-v1',
@@ -352,7 +354,7 @@ def build_archive_data(sources, clips):
             coverage=coverage,coverage_basis='archive frame occurrences, not independent measurements',
             ap_traffic_normalization='v3_wireless_and_radio' if projected else 'unavailable',
             normalized_ap_minutes=projected,
-            ap_topology_normalization='unavailable_raw_AP_evidence_preserved',
+            **topology,
             association_interpretation='snapshot_only_no_assumed_hold'))
         for c in (x for x in clips if x['session_id'] == s.session_id):
             selected = set()
@@ -396,15 +398,13 @@ def build_archive_data(sources, clips):
                         web_available_offset_sec=None if available is None else
                             (core.parse_time(available)-s.origin).total_seconds()-c['source_start_sec']+c['dataset_start_sec'],
                         data=occurrence))
-            out['quality'].append(dict(clip_id=c['clip_id'],kind='ap_topology_unavailable',
-                 detail='AP topology not projected. Check AP v3 measurement coverage separately.'))
     out['records'] = list(records.values())
     site,experiment = first['site_id'],first['experiment_id']
     out['dataset'] = dict(schema_version=SCHEMA,dataset_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
         'autolab:temporal:v2:'+core.canonical([site,experiment]))),site_id=site,experiment_id=experiment,
         synthetic=False,duration_sec=clips[-1]['dataset_end_sec'],time_unit='seconds',simulated_start=None,
         counts={k:len(out[k]) for k in (*STREAMS,*OPTIONAL_STREAMS,'quality')},
-        disclosure='Real archive. AP v3 wireless and radio observations only where available. PPDU pairs unconfirmed.',
-        application_inputs=['robot_associations','deliveries','observations','radio_observations'],learner_inputs=[],
-        unsupported=['real AP topology normalization','wireless per-AC bytes','confirmed PPDU pairs'])
+        disclosure='Real archive. AP v3 counters and single-controller NMS snapshots where available. PPDU pairs unconfirmed.',
+        application_inputs=['robot_associations','deliveries','observations','radio_observations','topology'],learner_inputs=[],
+        unsupported=['multi-AP topology','wireless per-AC bytes','confirmed PPDU pairs'])
     return out

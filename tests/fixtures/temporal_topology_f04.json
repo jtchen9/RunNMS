@@ -1,0 +1,106 @@
+{
+  "archive_sha256": "d7833eed05739baca9431709593d15999a99469634abd042a8b7b07b3fbf5785",
+  "frame_time": "2026-12-30-14:24:20",
+  "forward_timing": {
+    "boundary_epoch": 1798611860,
+    "generated_epoch": 1798611862.0633743,
+    "kind": "status",
+    "period_sec": 10,
+    "scheduled_epoch": 1798611862,
+    "send_attempt_epoch": 1798611862.0633743,
+    "skipped_slots": 0,
+    "started_epoch": 1798611862.0064938,
+    "time_basis": "epoch_seconds",
+    "web_received_epoch": 1798611864.0018592
+  },
+  "status": {
+    "ap_id": "AP2",
+    "mac": "ac:91:9b:ff:f8:c9",
+    "state": "active",
+    "online": null,
+    "last_seen": "2026-12-30-14:24:20",
+    "backhaul_mac": "",
+    "antenna_count": 4,
+    "associations": [
+      {
+        "band": "5g",
+        "ssid": "prplMesh_FH_FFF8C8",
+        "sta_mac": "20:bd:1d:d9:4f:72"
+      },
+      {
+        "band": "5g",
+        "ssid": "prplMesh_FH_FFF8C8",
+        "sta_mac": "2c:cf:67:3f:83:02"
+      }
+    ],
+    "interfaces": [
+      {
+        "band": "6g",
+        "bssid": "ac:91:9b:ff:f8:d1",
+        "channel": 33,
+        "channel_width_mhz": 320,
+        "freq_mhz": 6115,
+        "ifname": "wlan0.2",
+        "ssid": "prplMesh_FH_FFF8C8"
+      },
+      {
+        "band": "5g",
+        "bssid": "ae:91:9b:ff:fa:d0",
+        "channel": 36,
+        "channel_width_mhz": 80,
+        "freq_mhz": 5180,
+        "ifname": "wlan1.2",
+        "ssid": "prplMesh_FH_FFF8C8"
+      },
+      {
+        "band": "2.4g",
+        "bssid": "ae:91:9b:ff:fb:cf",
+        "channel": 1,
+        "channel_width_mhz": 20,
+        "freq_mhz": 2412,
+        "ifname": "wlan2.2",
+        "ssid": "prplMesh_FH_FFF8C8"
+      }
+    ]
+  },
+  "reporting_ap": {
+    "mac": "ac:91:9b:ff:f8:c9",
+    "role": "controller"
+  },
+  "radios": [
+    {
+      "radio": "ath12k_hw0",
+      "band": "2.4g",
+      "channel": 1,
+      "channel_width_mhz": 20,
+      "freq_mhz": 2412
+    },
+    {
+      "radio": "ath12k_hw1",
+      "band": "5g",
+      "channel": 36,
+      "channel_width_mhz": 80,
+      "freq_mhz": 5180
+    },
+    {
+      "radio": "ath12k_hw2",
+      "band": "6g",
+      "channel": 33,
+      "channel_width_mhz": 320,
+      "freq_mhz": 6115
+    }
+  ],
+  "robot": {
+    "interfaces": {
+      "control": {
+        "label": "Foxtrot (native)",
+        "mac": "2c:cf:67:3f:83:02"
+      },
+      "payload": {
+        "label": "Foxtrot (AX210)",
+        "mac": "20:bd:1d:d9:4f:72"
+      }
+    },
+    "label": "Foxtrot"
+  }
+}

@@ -2,7 +2,7 @@
 
 Input: synthetic AP fixture ZIP or real DataLake dataset-source ZIP.
 Real sources normalize robot associations and AP v3 counters. Raw evidence is retained.
-Topology and per-AC wireless byte estimation are separate integration steps.
+Single-controller topology uses NMS snapshots. Mesh and wireless AC bytes remain separate.
 No hardware, Redis or network access. Standard library only.
 """
 import json
