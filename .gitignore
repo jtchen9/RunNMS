@@ -11,3 +11,9 @@ mobilityTrace/
 /AP[1-6]_txpower.json
 # Monitor survey data stays under data/, outside source control.
 /data/monitor_surveys/
+
+# Per-installation NMS state and atomic write scratch files
+/tools/battery/robot_battery.json
+/tools/battery/robot_battery.json.*.tmp
+/tools/maintenance/robot_maintenance.json
+/tools/maintenance/robot_maintenance.json.*.tmp

@@ -66,7 +66,9 @@ class BatteryStore:
 
     def _read(self):
         if not self.path.exists():
-            return {"schema_version": 1, "rates": {}, "active": None}
+            return {"schema_version": 1, "rates": {}, "active": None,
+                    "standby_rates": {}, "rate_history": {},
+                    "manual_notes": {"small_batteries": {}, "large_batteries": {}}}
         # A damaged file must not silently erase previous readings/rates.
         with self.path.open(encoding="utf-8") as stream:
             data = json.load(stream)
@@ -153,6 +155,9 @@ class BatteryStore:
             data = self._read()
             if (data["active"] or {}).get("registration_uid") == uid:
                 raise ValueError("Battery registration already initialized")
+            # Initial estimate from Foxtrot, in percentage points per hour.
+            for robot in robots:
+                data.setdefault("standby_rates", {}).setdefault(robot, 1.875)
             data["active"] = {"registration_uid": uid, "registered_at": stamp,
                               "participants": robots, "profile": profile,
                               "readings": readings}

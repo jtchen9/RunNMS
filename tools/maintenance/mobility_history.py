@@ -13,7 +13,11 @@ history_lock = RLock()
 
 
 def read_history():
-    return json.loads(HISTORY.read_text(encoding="utf-8-sig"))
+    try:
+        raw = HISTORY.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return {"failures": [], "reviews": [], "workload_runs": {}, "component_totals": {}}
+    return json.loads(raw)
 
 
 def record_end(uid, stamp, reason, robots=None):
@@ -43,7 +47,7 @@ def _record_failure(snapshot, scanner, stop, fallback):
     import config
 
     uid = snapshot["registration_uid"]
-    data = json.loads(HISTORY.read_text(encoding="utf-8-sig"))
+    data = read_history()
     events = data["failures"]
     if any(e["registration_uid"] == uid and e["robot"] == scanner for e in events):
         return
@@ -65,7 +69,7 @@ def save_history(data):
     tmp = None
     try:
         with NamedTemporaryFile(mode="w", dir=HISTORY.parent, encoding="utf-8",
-                                prefix=HISTORY.name, delete=False) as stream:
+                                prefix=HISTORY.name + ".", suffix=".tmp", delete=False) as stream:
             tmp = Path(stream.name)
             json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.write("\n")
