@@ -79,11 +79,13 @@ class APTrafficReq(BaseModel):
         if not isinstance(data, dict):
             raise ValueError("AP traffic report must be an object")
         version = data.get("format_version", 1)
-        if type(version) is not int or version not in (1, 2):
+        if type(version) is not int or version not in (1, 2, 3):
             raise ValueError("unsupported AP traffic format_version")
-        if version == 2:
+        # v3 retains v2's radio/peer envelope. Leave AP-owned measurements
+        # untouched, including incomplete intervals and unavailable counters.
+        if version in (2, 3):
             if not isinstance(data.get("radios"), list) or not isinstance(data.get("peers"), list):
-                raise ValueError("version 2 requires radios and peers arrays")
+                raise ValueError(f"version {version} requires radios and peers arrays")
             if any(not isinstance(x, dict) for x in data["radios"] + data["peers"]):
                 raise ValueError("radios and peers entries must be objects")
             for peer in data["peers"]:
@@ -180,7 +182,8 @@ def ap_traffic(scanner: str, req: APTrafficReq) -> Dict[str, Any]:
 
     payload = req.report_payload()
     payload.update({"time_start": ts0, "time_end": ts1})
-    if payload.get("format_version", 1) == 2:
+    # Keep the v2 acknowledgement unit: peer records, not samples or bins.
+    if payload.get("format_version", 1) in (2, 3):
         record_count = sum(len(peer.get("records", [])) for peer in payload["peers"])
     else:
         payload.setdefault("records", [])
