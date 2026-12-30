@@ -54,7 +54,7 @@ def is_site_resident(scanner: str) -> bool:
 # Location requirements belong to the physical site, not to a robot or the
 # northbound dashboard name. Robot whitelist flags cannot override this policy.
 SITE_LOCATION_REQUIRED = {
-    "DemoRoom": True,
+    "DemoRoom": False,
     "TinyHome": False,
     "SharedOffice": False,
 }
