@@ -70,6 +70,62 @@ return newid
 """
 
 
+def _preparation_keys(uid):
+    from tools.preparation.nms_preparation_gate import prefix
+    return prefix() + ":record:" + uid, prefix() + ":active"
+
+
+def clear_orphan(xid, uid, experiment_id, site, backup_dir):
+    """Operator-only local recovery. Stop NMS and preserve the survey first."""
+    import os
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+
+    if not all((xid, uid, experiment_id, site)) or config.NMS_LAN_SITE != site:
+        raise ValueError("Missing identity or wrong NMS site")
+    registry = config.KEY_EXPERIMENT_REGISTRY
+    record, active = _preparation_keys(uid)
+    lock = lifecycle_lock()
+    if not lock.acquire(blocking=False):
+        raise RuntimeError("Lifecycle busy. No cleanup performed.")
+    try:
+        with config.r.pipeline() as pipe:
+            pipe.watch(registry, record, active, lock.name)
+            rows = pipe.xrange(registry, count=2)
+            if not rows:
+                return {"status": "already_empty"}
+            if len(rows) != 1 or _text(rows[0][0]) != xid:
+                raise RuntimeError("Registry changed or multiple registrations")
+            fields = _fields(rows[0][1])
+            if (fields.get("registration_uid") != uid or fields.get("experiment_id") != experiment_id
+                    or fields.get("state") != "registered" or fields.get("lab_id") not in (None, "", site)):
+                raise RuntimeError("Registration identity or state mismatch")
+            deadline = utility.parse_local_dt(fields["end_at"]) + timedelta(
+                seconds=int(getattr(config, "NORTHBOUND_EXPERIMENT_WRAPUP_SEC", 120)))
+            if utility.parse_local_dt(utility.local_ts()) < deadline or pipe.exists(record, active):
+                raise RuntimeError("Still in wrap-up or preparation state exists")
+            folder = Path(backup_dir).expanduser()
+            folder.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, delete=False,
+                                    prefix="R09-" + xid + "-", suffix=".json") as out:
+                json.dump(dict(registry=registry, registry_id=xid, fields=fields),
+                          out, ensure_ascii=False, indent=2)
+                out.flush()
+                os.fsync(out.fileno())
+            if not lock.owned():
+                raise RuntimeError("Lifecycle lock lost")
+            pipe.multi()
+            pipe.xdel(registry, xid)
+            removed, = pipe.execute()
+            if removed != 1:
+                raise RuntimeError("Registration was not removed")
+            return {"status": "removed_local_only", "backup": out.name,
+                    "remaining": config.r.xlen(registry)}
+    finally:
+        if lock.owned():
+            lock.release()
+
+
 def complete_once(xid, expected_identity, notify):
     """Return (finished, result). Only the owner of the lifecycle lock can notify."""
     lock = lifecycle_lock()
@@ -86,6 +142,14 @@ def complete_once(xid, expected_identity, notify):
         now = utility.parse_local_dt(utility.local_ts())
         if now < deadline:
             return False, {"status": "not_due", "registry_id": xid}
+
+        # A lost preparation document cannot be acknowledged by the uploader.
+        # Stop this worker without claiming success or deleting evidence.
+        uid = fields.get("registration_uid")
+        if uid and not config.r.exists(_preparation_keys(uid)[0]):
+            return True, {"status": "missing_preparation", "registry_id": xid,
+                          "registration_uid": uid, "experiment_id": fields["experiment_id"],
+                          "detail": "R09: retained local registration for operator review"}
 
         from tools.battery.nms_battery_api import record_end
         record_end(fields.get("registration_uid"), fields["end_at"], "experiment_end")
