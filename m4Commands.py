@@ -175,7 +175,10 @@ def _trace_compact_mobility_report_impl(
         "motor_stop_confirmed": report.get("motor_stop_confirmed"),
         "last_exec_status": str(report.get("last_exec_status") or ""),
         "last_error_code": str(report.get("last_error_code") or ""),
-        "last_error_detail": str(report.get("last_error_detail") or "")[:300],
+        # Keep the retry cause at the end of long errors. S2 retains its short summary.
+        "last_error_detail": str(report.get("last_error_detail") or ""),
+        **({"motion_io": report["motion_io"]}
+           if isinstance(report.get("motion_io"), dict) else {}),
         "location_result_ok": bool(loc.get("ok")),
         "capture_mode": str(loc.get("capture_mode") or ""),
         "front_capture_ok": bool(front.get("ok")) if isinstance(front, dict) else False,
