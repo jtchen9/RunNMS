@@ -77,6 +77,26 @@ def read_source(path):
     return identity, archive, rows, digest
 
 
+def _validate_ax210(entry):
+    """Keep each index independent. Preserve rejected values alongside the
+    normalized evidence so W10 can replay slot derivation without special cases.
+    """
+    clean = dict(entry)
+    rejected = {}
+    for i in range(2):
+        key, count = f"RSSI_{i}", f"samples_{i}"
+        value, n = entry.get(key), entry.get(count)
+        if value is None and n in (None, 0):
+            continue
+        if number(value) and -128 < value < 0 and type(n) is int and n > 0:
+            continue
+        rejected[key] = dict(value=value, samples=n)
+        clean[key], clean[count] = None, 0
+    if rejected:
+        clean["rejected_ax210_chains"] = rejected
+    return clean
+
+
 def derive_slot(matches):
     refs = [ref for ref, _ in matches]
     row = {"state": "missing" if not matches else "ambiguous", "evidence": refs,
@@ -85,7 +105,7 @@ def derive_slot(matches):
            "gain_db": None, "gain_quality": "unavailable", "reference_total_dbm": None}
     if len(matches) != 1:
         return row
-    entry = matches[0][1]
+    entry = _validate_ax210(matches[0][1])
     raw = [entry.get(f"RSSI_{i}") for i in range(2)]
     counts = [entry.get(f"samples_{i}") for i in range(2)]
     valid = [number(r) and type(n) is int and n > 0 for r, n in zip(raw, counts)]
@@ -93,7 +113,8 @@ def derive_slot(matches):
                bssid=entry["bssid"].lower(), frequency_mhz=entry.get("freq"),
                first_observed_at=utc(entry.get("first_epoch")), last_observed_at=utc(entry.get("last_epoch")),
                raw_rssi_dbm=[v if ok else None for v, ok in zip(raw, valid)],
-               valid_samples=[n if ok else 0 for n, ok in zip(counts, valid)])
+               valid_samples=[n if ok else 0 for n, ok in zip(counts, valid)],
+               rx_chain_quality="complete" if all(valid) else "partial" if any(valid) else "unavailable")
     normalized = [entry.get(f"normalized_RSSI_{i}") for i in range(2)]
     supported = [i for i in range(2) if valid[i] and number(normalized[i])]
     references = [(group.get("normalization") or {}).get("reference_total_dbm")
@@ -126,7 +147,7 @@ def extract_scans(rows, source, bindings, slots):
                           source_id=source["source_id"], robot_id=robot, report_id=rid,
                           measurement_id=measurement["measurement_id"], part=part,
                           nms_received_at_local=item.get("received_at"),
-                          report=report, entries=item.get("entries") or [])
+                          report=report, entries=list(item.get("entries") or []))
             if part in parts:
                 prior = parts[part]
                 if any(prior[k] != record[k] for k in ("report", "entries")):
@@ -148,6 +169,8 @@ def extract_scans(rows, source, bindings, slots):
             for n, entry in enumerate(rec["entries"]):
                 slot = bindings.get((str(entry.get("bssid", "")).lower(), entry.get("band")))
                 if slot:
+                    entry = _validate_ax210(entry)
+                    rec["entries"][n] = entry
                     matches[slot].append((dict(source_record_id=rec["source_record_id"], entry_index=n), entry))
         expected = report["parts"]
         scan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "autolab:spatial:scan:" +
@@ -202,7 +225,14 @@ def build_dataset(source_paths, output, *, ap_ids, layout_revision):
                       fronthaul_bindings=[dict(bssid=mac, ap_id=slot[0], band=band)
                                           for (mac, band), slot in sorted(bindings.items())])
         sources.append(source)
+        robots = (snapshot.get("device_identity") or {}).get("robots") or {}
         for scan, parts in extract_scans(rows, source, bindings, slots):
+            interfaces = robots.get(scan["robot_id"], {}).get("interfaces") or {}
+            expected = (interfaces.get("payload") or {}).get("mac")
+            actual = scan["payload_mac"]
+            if expected and actual and expected.lower() != actual.lower():
+                raise ValueError("AX210 payload MAC differs from archived identity: " + scan["robot_id"])
+            scan["payload_mac_verified"] = bool(expected and actual)
             scans.append(scan)
             records.extend(parts)
     if not scans:
