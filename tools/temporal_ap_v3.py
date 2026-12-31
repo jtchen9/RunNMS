@@ -4,6 +4,7 @@ import temporal_peer_windows
 from collections import defaultdict
 from datetime import timedelta
 from hashlib import sha256
+from math import fsum, log10
 
 import temporal_dataset_core as core
 
@@ -85,6 +86,142 @@ def _shares(peer, side):
         result['reason'] = 'unreconciled_tid'
     else:
         result.update(eligible=True, reason=None)
+    return result
+
+
+# E01/I04-A. Segment labels are unconfirmed. Never treat columns as antennas
+# or combine the base and extended matrices. The firmware reports tenths of dB.
+HTT_COLUMN = 0
+
+
+def _cell(matrix, index):
+    if not isinstance(matrix, list) or index >= len(matrix):
+        return None
+    row = matrix[index]
+    return row[HTT_COLUMN] if isinstance(row, list) and len(row) > HTT_COLUMN else None
+
+
+def _rssi(value):
+    return core.number(value) and -128 < value < 0
+
+
+def _rx_chains(htt, grid):
+    """Verify the AP's minute means at their original precision. Keep raw HTT intact."""
+    field = 'rx_per_chain_rssi_in_dbm'
+    means = htt.get(field + '_mean')
+    counts = htt.get(field + '_valid_samples')
+    fresh = []
+    seen = set()
+    duplicate = False
+    for sample in htt.get('readings') or ():
+        if not isinstance(sample, dict) or sample.get('read_ok') is not True or sample.get('fresh') is not True:
+            continue
+        window = sample.get('window')
+        if type(window) is not int or window not in grid:
+            continue
+        if window in seen:
+            duplicate = True
+        seen.add(window)
+        fresh.append(sample)
+
+    # The AP has four RX chains. Driver matrices may contain additional padding.
+    chains = []
+    for i in range(4):
+        mean, count = _cell(means, i), _cell(counts, i)
+        readings = [_cell(sample.get(field), i) for sample in fresh]
+        valid = [x for x in readings if _rssi(x)]
+        reason = None
+        if duplicate:
+            reason = 'duplicate_fresh_window'
+        elif not valid:
+            reason = 'no_fresh_samples'
+        elif type(count) is not int or count != len(valid):
+            reason = 'sample_count_mismatch'
+        elif not _rssi(mean):
+            reason = 'invalid_mean'
+        else:
+            check = 10 * log10(fsum(10 ** (x / 10) for x in valid) / count)
+            if abs(mean - check) > 0.05 + 1e-9:
+                reason = 'linear_mean_mismatch'
+        chains.append(dict(chain_index=i, mean_dbm=mean if reason is None else None,
+                           valid_samples=count if reason is None else 0, reason=reason))
+    n = sum(c['valid_samples'] > 0 for c in chains)
+    return dict(chains=chains, source='htt.' + field + '_mean', column=HTT_COLUMN,
+                segment_policy='provisional_column_0', aggregation='fresh_linear_power_mean',
+                quality='complete' if n == 4 else 'partial' if n else 'unavailable',
+                fresh_readings=[dict(window=x['window'], time_utc=x.get('time_utc'),
+                                     frame_type=x.get('per_chain_rssi_pkt_type')) for x in fresh])
+
+
+# I04-A1. This tolerance labels a boundary, not an assumed reporting delay.
+HTT_BOUNDARY_TOLERANCE_S = 1.0
+
+
+def _boundary(sample, slot):
+    try:
+        at = core.parse_time(sample.get('time_utc'))
+        for name in ('start', 'end'):
+            dt = (at - core.parse_time(slot['nominal_' + name + '_utc'])).total_seconds()
+            if abs(dt) <= HTT_BOUNDARY_TOLERANCE_S:
+                return name, dt
+    except (ValueError, TypeError, KeyError, OverflowError):
+        pass
+    return 'unknown', None
+
+
+def _payload_rssi(peer, grid):
+    """Keep firmware evidence intact. U11 consumes chains without checking quality."""
+    htt = peer.get('htt') or {}
+    result = _rx_chains(htt, grid)
+    windows = {w['window']: w for w in peer.get('wireless_windows', ())}
+    increments = {w['window']: w for w in peer.get('increments_10s') or ()}
+    boundaries = set()
+    timings = []
+    for sample in htt.get('readings') or ():
+        if not isinstance(sample, dict) or sample.get('read_ok') is not True:
+            continue
+        i = sample.get('window')
+        if type(i) is not int or i not in grid:
+            boundaries.add('unknown')
+            continue
+        boundary, offset = _boundary(sample, grid[i])
+        boundaries.add(boundary)
+        w = windows.get(i, {})
+        n = sample.get('rx_packets_since_previous')
+        reported = increments.get(i, {}).get('rx_packets')
+        match = None
+        if boundary == 'end' and type(n) is int and type(reported) is int:
+            match = n == reported and n >= 0
+        timings.append(dict(window=i, time_utc=sample.get('time_utc'), boundary=boundary,
+                            offset_s=offset, rx_packets_match=match,
+                            aligned=boundary == 'end' and match is True and n > 0
+                            and sample.get('fresh') is True and w.get('stable') is True))
+    convention = next(iter(boundaries)) if len(boundaries) == 1 else (
+        'mixed' if boundaries else 'unknown')
+    if convention != 'end':
+        for item in timings:
+            item['aligned'] = False
+
+    # I04-A2. A reset alone cannot prove a reconnect. Either disqualifies
+    # a pooled minute. C2 retains event times and raw per-reading matrices.
+    events = [idx for w in windows.values() for idx in w.get('event_indices', [])]
+    reset = (peer.get('counter_reset') is True or
+             (htt.get('counters') or {}).get('counter_reset') is True or
+             any(w.get('transitional') for w in windows.values()))
+    if events:
+        association = 'transition'
+    elif reset:
+        association = 'reset'
+    elif 'wireless_windows' not in peer:
+        association = 'legacy_unverified'
+    elif peer.get('association_events_valid') is not True:
+        association = 'unknown'
+    else:
+        association = 'stable'
+    result.update(timing_convention=convention, reading_timing=timings,
+                  association_scope=association, event_indices=events)
+    if association in ('transition', 'reset', 'unknown'):
+        result.update(quality='unavailable', reason='association_' + association, chains=[])
     return result
 
 
@@ -310,11 +447,16 @@ def normalize(source, clips, records, out):
                 device, role = identities.get(mac, (None, 'unknown'))
                 item = dict(peer, peer_mac=mac, device_id=device, interface_role=role,
                             serving_ap=ap, departed=section == 'departed_peers')
+                # Only a known active payload MAC can feed the U11 fronthaul path.
+                item.pop('rx_chain_rssi', None)
                 data['peers'].append(item)
                 minute.peer(item, f'{section}/{i}')
         # Keep controller classification outside the wireless byte stream. An
         # absent station never means zero traffic. Do not infer a serving AP.
         temporal_peer_windows.normalize_windows(raw, data, grid)
+        for item in data['peers']:
+            if item['interface_role'] == 'payload' and not item['departed']:
+                item['rx_chain_rssi'] = _payload_rssi(item, grid)
         data['gateway_windows'] = minute.gateway(identities)
         data['radios'] = [{k: radio.get(k) for k in
                            ('radio', 'band', 'freq_mhz', 'channel', 'channel_width_mhz', 'counter_groups')}
