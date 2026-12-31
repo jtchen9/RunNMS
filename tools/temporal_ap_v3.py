@@ -1,4 +1,6 @@
 """I02-A. Project real AP v3 counters into temporal v2, without inferring topology."""
+import temporal_peer_windows
+
 from collections import defaultdict
 from datetime import timedelta
 from hashlib import sha256
@@ -184,7 +186,7 @@ class _Minute:
                 device, role = identities.get(mac.lower(), (None, 'unknown'))
                 station = dict(peer_mac=mac.lower(), device_id=device, interface_role=role)
                 for field in ('download_bytes', 'upload_bytes'):
-                    values = counters.get(field) or {}
+                    values = (counters or {}).get(field) or {}
                     station[field] = {ac: values[ac] if q == 'valid' and _counter(values.get(ac))
                                       else None for ac in ('VO', 'VI', 'BE', 'BK')}
                 stations.append(station)
@@ -312,6 +314,7 @@ def normalize(source, clips, records, out):
                 minute.peer(item, f'{section}/{i}')
         # Keep controller classification outside the wireless byte stream. An
         # absent station never means zero traffic. Do not infer a serving AP.
+        temporal_peer_windows.normalize_windows(raw, data, grid)
         data['gateway_windows'] = minute.gateway(identities)
         data['radios'] = [{k: radio.get(k) for k in
                            ('radio', 'band', 'freq_mhz', 'channel', 'channel_width_mhz', 'counter_groups')}
