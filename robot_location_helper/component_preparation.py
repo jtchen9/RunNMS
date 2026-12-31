@@ -37,6 +37,7 @@ class YawAdmissionConfig:
     min_abs_predicted_yaw_deg: float = 8.0
     yaw_accept_best_error_deg: float = 10.0
     yaw_accept_separation_deg: float = 15.0
+    yaw_weight_scale_deg: float | None = None
 
 
 def _finite_float(value: Any) -> float | None:
@@ -419,7 +420,10 @@ def resolve_yaw_gtfree(
         row["yaw_use_reason"] = "reject_small_predicted_yaw"
         return row
 
-    if best_abs > config.yaw_accept_best_error_deg:
+    # Registration retains its original cutoff. S3 uses the wrapped error
+    # of the selected branch as a continuous weight in the final solve.
+    scale = config.yaw_weight_scale_deg
+    if scale is None and best_abs > config.yaw_accept_best_error_deg:
         row["yaw_use_reason"] = "reject_poor_keep_flip_match"
         return row
 
@@ -427,6 +431,8 @@ def resolve_yaw_gtfree(
         row["yaw_use_reason"] = "reject_ambiguous_low_separation"
         return row
 
+    row["yaw_error_deg"] = best_abs
+    row["yaw_factor"] = 1.0 if scale is None else 1.0 / (1.0 + (best_abs / scale) ** 2)
     row["yaw_use"] = True
     row["yaw_resolved_deg"] = float(best_yaw)
     row["yaw_use_reason"] = f"accept_{best_mode}"
@@ -520,8 +526,8 @@ def prepare_final_componentwise_sample(
         weights2 = dict(obs2.get("weights") or {})
         if yaw_use:
             old_yw = _finite_float(weights2.get("yaw", 1.0))
-            if old_yw is None or old_yw <= 0.0:
-                weights2["yaw"] = 1.0
+            base_weight = old_yw if old_yw is not None and old_yw > 0 else 1.0
+            weights2["yaw"] = base_weight * yaw_decision["yaw_factor"]
 
         obs2["flags"] = flags2
         obs2["measured"] = measured2
@@ -544,6 +550,8 @@ def prepare_final_componentwise_sample(
             "angle_use_reason": angle_reason,
 
             "yaw_use": yaw_use,
+            "yaw_error_deg": yaw_decision.get("yaw_error_deg"),
+            "yaw_weight": weights2["yaw"] if yaw_use else 0.0,
             "yaw_use_reason": yaw_reason,
             "yaw_mode": yaw_decision.get("yaw_mode"),
             "yaw_resolved_deg": yaw_decision.get(

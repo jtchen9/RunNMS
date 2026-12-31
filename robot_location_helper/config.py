@@ -12,6 +12,8 @@ Historical development pipeline:
     final component-wise D/A/Y solver
 """
 
+from dataclasses import replace
+
 from .component_preparation import (
     M2DistanceScreenConfig,
     YawAdmissionConfig,
@@ -50,6 +52,8 @@ FINAL_CONFIG = ComponentwiseDistanceAngleYawSolverConfig(
 )
 
 # S3 only. Never widen the regular registration screen.
+S3_YAW_CONFIG = replace(YAW_CONFIG, yaw_weight_scale_deg=10.0)
+YAW_PROBE_DEG = 5.0
 RECOVERY_FRONT_DEG = 40.0
 RECOVERY_FRONT_M = 4.0
 XY_SENSITIVITY_M = 0.10

@@ -109,6 +109,7 @@ def solve_robot_location(
     tag_map_path: Optional[Path | str] = None,
     sample_uid: str = "s3_live_location",
     _recover=False,
+    _yaw_config=YAW_CONFIG,
 ) -> Dict[str, Any]:
     """
     Solve robot location from the exact normalized S3 visible-tag list.
@@ -240,7 +241,7 @@ def solve_robot_location(
             distance_decisions_by_uid=
                 distance_decisions,
             tag_pose_map=tag_pose_map,
-            yaw_config=YAW_CONFIG,
+            yaw_config=_yaw_config,
         )
     )
 
@@ -522,7 +523,8 @@ def solve_robot_location(
 
 
 def solve_guarded_location(visible_tags, *, tag_map_path=None, sample_uid="s3"):
-    """One ordinary solve, optional independent distance probes and one wider solve."""
+    """S3 with distance and two-tag yaw checks, plus one optional wider solve."""
+    from .config import S3_YAW_CONFIG, YAW_PROBE_DEG
     from .config import XY_SENSITIVITY_M, DISTANCE_PROBE_M, MAX_PROBE_SHIFT_M
     from .observation import screen_visible_tag
     import math
@@ -531,7 +533,8 @@ def solve_guarded_location(visible_tags, *, tag_map_path=None, sample_uid="s3"):
 
     def solve(rows, wider):
         return solve_robot_location(rows, sample_uid=sample_uid,
-                                    tag_map_path=tag_map_path, _recover=wider)
+                                    tag_map_path=tag_map_path, _recover=wider,
+                                    _yaw_config=S3_YAW_CONFIG)
 
     def assess(loc, wider):
         info = dict(ok=bool(loc.get("location_ok")), tags=loc.get("tags_used", []),
@@ -543,23 +546,62 @@ def solve_guarded_location(visible_tags, *, tag_map_path=None, sample_uid="s3"):
         sigma = loc["diagnostics"]["sigma_xy_m"]
         info.update(sigma_xy_m=sigma, narrow="NARROW_USED_TAG_BEARING_SPAN" in
                     loc["confidence"]["warning_codes"])
-        if sigma and max(sigma) <= XY_SENSITIVITY_M:
+        distance_needed = not sigma or not all(
+            math.isfinite(v) and v <= XY_SENSITIVITY_M for v in sigma)
+        two_tags = len(set(info["tags"])) == 2
+        if not distance_needed and not two_tags:
             return info
-        shifts = []
-        for i, tag in enumerate(tags):
-            if not screen_visible_tag(tag, recover=wider)[0] or int(tag["id"]) not in info["tags"]:
-                continue
-            for delta in (-DISTANCE_PROBE_M, DISTANCE_PROBE_M):
-                trial = tags.copy()
-                trial[i] = dict(tag, distance_m=float(tag["distance_m"]) + delta)
-                result = solve(trial, wider)
-                if not result.get("location_ok"):
-                    info.update(unstable=True, reason="probe_failed")
-                    return info
-                shifts.append(math.hypot(result["x_m"]-loc["x_m"], result["y_m"]-loc["y_m"]))
-        peak = max(shifts, default=None)
-        info.update(max_shift_m=peak, unstable=not sigma or peak is None or
-                    not math.isfinite(peak) or peak > MAX_PROBE_SHIFT_M)
+
+        # Apply each perturbation to the original raw observation and repeat
+        # both solver passes, including branch selection. Never probe a probe.
+        used = [(i, tag) for i, tag in enumerate(tags)
+                if screen_visible_tag(tag, recover=wider)[0]
+                and int(tag["id"]) in info["tags"]]
+
+        def probe(field, step):
+            shifts = []
+            for i, tag in used:
+                try:
+                    value = float(tag.get(field))
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(value):
+                    continue
+                for delta in (-step, step):
+                    trial = tags.copy()
+                    trial[i] = dict(tag, **{field: value + delta})
+                    result = solve(trial, wider)
+                    if not result.get("location_ok"):
+                        return None, len(shifts), True
+                    shift = math.hypot(result["x_m"] - loc["x_m"],
+                                       result["y_m"] - loc["y_m"])
+                    if not math.isfinite(shift):
+                        return None, len(shifts), True
+                    shifts.append(shift)
+            return max(shifts, default=None), len(shifts), False
+
+        reasons = []
+        if distance_needed:
+            peak, _, failed = probe("distance_m", DISTANCE_PROBE_M)
+            info["max_shift_m"] = peak
+            if failed or peak is None:
+                reasons.append("distance_probe_failed")
+            elif peak > MAX_PROBE_SHIFT_M:
+                reasons.append("distance_shift")
+            if not sigma or not all(math.isfinite(v) for v in sigma):
+                reasons.append("invalid_sensitivity")
+
+        if two_tags:
+            # No yaw measurement means no yaw dependency to perturb.
+            peak, count, failed = probe("yaw_deg", YAW_PROBE_DEG)
+            info.update(yaw_max_shift_m=peak, yaw_probe_count=count,
+                        yaw_probe_deg=YAW_PROBE_DEG)
+            if failed:
+                reasons.append("yaw_probe_failed")
+            elif peak is not None and peak > MAX_PROBE_SHIFT_M:
+                reasons.append("yaw_shift")
+        if reasons:
+            info.update(unstable=True, reason=reasons[0], reasons=reasons)
         return info
 
     chosen = solve(tags, False)
@@ -579,7 +621,10 @@ def solve_guarded_location(visible_tags, *, tag_map_path=None, sample_uid="s3"):
             audit["recovered"] = True
     chosen["geometry_guard"] = audit
     if first["unstable"] and not audit["recovered"]:
-        chosen.update(location_ok=False, detail="unstable geometry after distance probes",
+        kinds = {reason.split("_")[0] for reason in first["reasons"]}
+        label = "distance and yaw" if "yaw" in kinds and len(kinds) > 1 else (
+            "yaw" if "yaw" in kinds else "distance")
+        chosen.update(location_ok=False, detail=f"unstable geometry after {label} probes",
                       stationary_retry_required=True, x_m=None, y_m=None, heading_deg=None)
         chosen["confidence"] = dict(chosen["confidence"], level="LOW",
                                     reason_codes=["UNSTABLE_GEOMETRY"])
