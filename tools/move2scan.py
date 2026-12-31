@@ -36,7 +36,30 @@ def clear(scanner):
     config.r.delete(key(scanner))
 
 
-def issue(pipe, scanner, action, source):
+def _c5_mode(pose):
+    """Only waive a small net turn at a measured, robust DemoRoom heading."""
+    if (not pose.get("location_ok") or (pose.get("confidence") or {}).get("level") != "HIGH"
+            or not str(pose.get("source", "")).startswith("apriltag")):
+        return "combine"
+    try:
+        from pathlib import Path
+        from tools import build_preferred_direction_lut as lut
+        path = Path(__file__).resolve().parents[1] / "sitemap/DemoRoom/tag_location.txt"
+        tags = lut.parse_tag_location(path)
+        cameras = [lut.CameraCfg("front", 0, .055, 30, 1),
+                   lut.CameraCfg("rear", 180, -.075, 15, .6)]
+        x, y, h = (float(pose[k]) for k in ("x_m", "y_m", "heading_deg"))
+        if all(math.isfinite(v) for v in (x, y, h)) and all(
+            lut.eval_pose_heading(x, y, (h + delta) % 360, tags, cameras)["status"] == "GOOD"
+            for delta in (0, -5, 5)
+        ):
+            return "hold"
+    except Exception:
+        log.exception("C5 geometry unavailable, retaining target heading")
+    return "combine"
+
+
+def issue(pipe, scanner, action, source, *, c5_pose=None):
     ctx = current(scanner)
     if not ctx:
         return {}
@@ -48,7 +71,11 @@ def issue(pipe, scanner, action, source):
         ctx["attempt"] += 1
     ctx.update(token=uuid.uuid4().hex, capture=capture, action=action)
     pipe.set(key(scanner), json.dumps(ctx), ex=TTL)
-    return {"m2s_token": ctx["token"], "m2s_capture": "1" if capture else "0"}
+    fields = {"m2s_token": ctx["token"], "m2s_capture": "1" if capture else "0"}
+    if (c5_pose and source == "mobility" and ctx["attempt"] == 0
+            and action == "mobility.turn_move_turn.forward" and config.NMS_LAN_SITE == "DemoRoom"):
+        fields["m2s_c5"] = _c5_mode(c5_pose)
+    return fields
 
 
 def receive(scanner, report, *, received_epoch=None):

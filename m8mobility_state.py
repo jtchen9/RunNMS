@@ -2841,6 +2841,11 @@ def _s3_save_true_location(scanner: str, loc: Dict[str, Any]) -> None:
         pass
 
 def _propagation_allowed(scanner: str) -> bool:
+    # Requested translation and heading need not match a shortened command.
+    capture = _load_report_json(scanner).get("last_location_result") or {}
+    evidence = capture.get("movement_evidence") if isinstance(capture, dict) else None
+    if isinstance(evidence, dict) and evidence.get("c5"):
+        return False
     state_hash = key_state(scanner)
 
     busy_count = int(utility._hget(state_hash, "busy_count", "0") or "0")
@@ -3658,6 +3663,10 @@ def _s5_compute_correction(scanner: str) -> Dict[str, Any]:
         }
     ]
 
+    if (initial_script_execution and not macro_context
+            and action == "mobility.turn_move_turn.forward" and move2scan.current(scanner)):
+        seq[0]["c5_pose"] = true_loc
+
     _save_pending_sequence(
         scanner,
         seq,
@@ -3816,6 +3825,7 @@ def _s6_issue_correction(scanner: str) -> Dict[str, Any]:
         action=action,
         args=args,
         source="mobility",
+        c5_pose=cmd.get("c5_pose"),
     )
 
     # ---------------------------------------------------------

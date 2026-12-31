@@ -220,7 +220,7 @@ def _save_last_issued_command(scanner: str, action: str, args: Dict[str, Any]) -
 
 # ===== preview/output persistence helpers =====
 
-def _save_outgoing_command_preview(scanner: str, action: str, args: Dict[str, Any], source: str) -> None:
+def _save_outgoing_command_preview(scanner: str, action: str, args: Dict[str, Any], source: str, *, c5_pose=None) -> None:
     """
     Save outgoing command preview and emit to robot command stream.
 
@@ -247,7 +247,8 @@ def _save_outgoing_command_preview(scanner: str, action: str, args: Dict[str, An
     workload = tag(pipe, scanner, key_state(scanner),
                    source == "mobility" and _get_correction_counter(scanner) >= 0)
     from tools.move2scan import issue
-    sync_fields = issue(pipe, scanner, action, source)
+    sync_fields = issue(pipe, scanner, action, source,
+                        c5_pose=c5_pose if c5_pose and _load_true(scanner) == c5_pose else None)
     pipe.xadd(
         config.key_cmd_stream(scanner),
         {
