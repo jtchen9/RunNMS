@@ -14,6 +14,7 @@ import zipfile
 import temporal_dataset_core as core
 import temporal_ap_v3
 import temporal_ap_topology
+import ap_qos
 
 SCHEMA = 'autolab-temporal-dataset-v2'
 METADATA = ('dataset','clips','sources','quality','capabilities')
@@ -345,6 +346,7 @@ def build_archive_data(sources, clips):
                 out['validation_references'].append(dict(reference_id=digest([s.sha256,mi,ii]),session_id=s.session_id,
                      kind='iperf3_result',learner_input=False,data=session))
         session_clips = [c for c in clips if c['session_id'] == s.session_id]
+        qos = ap_qos.project(s, session_clips, save, out["quality"])
         projected = temporal_ap_v3.normalize(s, session_clips, records, out)
         topology = temporal_ap_topology.normalize(s, session_clips, records, out)
         plan_status = _append_traffic_plan(out, s, clips)
@@ -355,7 +357,7 @@ def build_archive_data(sources, clips):
             ap_traffic_normalization='v3_wireless_and_radio' if projected else 'unavailable',
             normalized_ap_minutes=projected,
             h12_evidence='candidate_pairs_and_tid_audits' if projected else 'unavailable',
-            **topology,
+            **topology, **qos,
             association_interpretation='snapshot_only_no_assumed_hold'))
         for c in (x for x in clips if x['session_id'] == s.session_id):
             selected = set()

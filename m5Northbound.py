@@ -247,6 +247,7 @@ def _post_upload_scan_batch(
     iperf3_sessions: Optional[List[Dict[str, Any]]] = None,
     ap_traffic_reports: Optional[List[Dict[str, Any]]] = None,
     experiment: Optional[Dict[str, Any]] = None,
+    ap_qos_reports: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[bool, str, int, int]:
     """
     Returns (ok, detail, accepted, rejected).
@@ -265,6 +266,8 @@ def _post_upload_scan_batch(
         "ap_traffic_reports": ap_traffic_reports or [],
     }
 
+    if ap_qos_reports:
+        payload["ap_qos_reports"] = ap_qos_reports
     _stamp_forward(payload)
     body = _upload_json_bytes(payload)
     cap = int(getattr(config, "AP_UPLOAD_MAX_BYTES", 2_000_000) if ap_traffic_reports
@@ -366,6 +369,12 @@ def _upload_ap_reports_once() -> Dict[str, Any]:
 def _northbound_upload_once() -> Dict[str, Any]:
     # Preserve existing scan / iperf3 behavior, then independently drain AP queues.
     result = _northbound_upload_scans_bounded()
+    try:
+        from tools.ap_qos import forward
+        result.update(forward(config, _build_experiment_snapshot(), _post_upload_scan_batch))
+    except Exception as exc:
+        result["qos_upload_errors"] = [str(exc)]
+        logging.exception("QoS upload retained")
     try:
         result.update(_upload_ap_reports_once())
     except Exception as exc:

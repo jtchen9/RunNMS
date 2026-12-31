@@ -2192,6 +2192,9 @@ def cmd_ack(scanner: str, ack: CmdAck) -> Dict[str, Any]:
                                "shutdown_scheduled", [scanner])
         except Exception:
             logging.exception("Battery shutdown timestamp unavailable")
+    if scanner.upper().startswith("AP"):
+        from tools.ap_qos import capture
+        capture(config, scanner, ack, finished_at, utility.local_ts())
     deleted = int(config.r.xdel(config.key_cmd_stream(scanner), ack.cmd_id))
 
     return {

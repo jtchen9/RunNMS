@@ -32,6 +32,34 @@ class ForwardTests(unittest.TestCase):
         self.post=patch.object(self.m.requests,'post',return_value=self.response).start();self.addCleanup(patch.stopall)
     def put(self,ap,xid,raw):self.r.streams.setdefault('ap:'+ap,[]).append((xid,{'payload_text':json.dumps(raw)}))
     def bodies(self):return [json.loads(c.kwargs['data']) for c in self.post.call_args_list]
+    def test_qos_only_batch_and_retry(self):
+        import fakeredis
+        from tools import ap_qos
+        ack = json.loads((Path(__file__).parent/'fixtures/I05A_AP2_5G.json').read_text())
+        self.c.r = fakeredis.FakeRedis(decode_responses=True)
+        self.c.key_cmd_stream = lambda scanner: 'cmd:'+scanner
+        exp = dict(lab_id='SharedOffice', experiment_id='QoS', session_id='default',
+                   registration_uid='test', state='running')
+        self.m._build_experiment_snapshot = lambda: exp
+        self.m._northbound_lab_id = lambda: 'SharedOffice'
+        self.m._northbound_upload_scans_bounded = lambda: {}
+        self.m._upload_ap_reports_once = lambda: {}
+        self.c.r.xadd('cmd:AP2',dict(exp, action='ap.qos.get', category='ap',
+                                   args_json='{"band":"5G"}'),id=ack['cmd_id'])
+        ap_qos.capture(self.c, 'AP2', types.SimpleNamespace(**ack),
+                       ack['finished_at'], ack['finished_at'])
+        self.post.side_effect = [TimeoutError(), self.response]
+        for expected in (0,1,0):
+            result = self.m._northbound_upload_once()
+            self.assertEqual(result['sent_ap_qos_reports'],expected)
+        first, second = self.bodies()
+        self.assertEqual(first['ap_qos_reports'],second['ap_qos_reports'])
+        self.assertFalse(second['ap_traffic_reports'])
+        self.assertEqual(second['experiment'],exp)
+        item, = second['ap_qos_reports']
+        self.assertEqual(item['detail'],ack['detail'])
+        self.assertEqual(item['raw'],json.loads(ack['detail']))
+
     def test_v3_controller_reports_are_forwarded_intact_in_order(self):
         sample = Path(__file__).with_name("fixtures") / "ap_samples.json"
         reports = json.loads(sample.read_text(encoding="utf-8"))["traffic_reports"]
