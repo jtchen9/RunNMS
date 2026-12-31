@@ -86,9 +86,15 @@ def _snapshot(status, report, identities):
                 last_seen=status['last_seen'])
 
 
+def _binding(view):
+    return frozenset((v['bssid'], v['radio'], v['band'].lower(), v['channel'],
+                      v['freq_mhz'], v['channel_width_mhz'], v.get('ifname'))
+                     for v in view['interfaces'])
+
+
 def normalize(source, clips, records, out):
-    """Join only matching AP minutes. Keep stale APs in archive_ap_status."""
-    inventories = {}
+    """Reuse only verified radio bindings for one adjacent minute. Keep stale APs in archive_ap_status."""
+    inventories = defaultdict(list)
     reporting_aps = defaultdict(set)
     frames = defaultdict(list)
     for rid, record in records.items():
@@ -98,7 +104,7 @@ def normalize(source, clips, records, out):
         if record['kind'] == 'ap':
             first = body['windows_10s'][0]
             start = core.parse_time(first['nominal_start_utc']) - timedelta(seconds=10*first['window'])
-            inventories[body['ap_id'], start] = (rid, body)
+            inventories[body['ap_id'], start].append((rid, body))
             reporting_aps[start].add(body['ap_id'])
         elif record['kind'] == 'archive_ap_status' and body.get('state') == 'active':
             for prov in record['provenance']:
@@ -114,6 +120,7 @@ def normalize(source, clips, records, out):
     for clip in clips:
         cid = clip['clip_id']
         previous = {}
+        verified = None
         count = 0
         for at, occurrences in sorted(frames.items()):
             offset = (at-source.origin).total_seconds()
@@ -125,6 +132,7 @@ def normalize(source, clips, records, out):
             # between conflicting snapshots or collapse a mesh into one AP.
             ids = {rid for rid, _ in occurrences}
             if len(ids) != 1:
+                verified = None
                 out['quality'].append(dict(point, kind='ap_topology_conflict',
                                            archive_record_ids=sorted(ids)))
                 continue
@@ -132,15 +140,34 @@ def normalize(source, clips, records, out):
             status = records[raw_id]['data']
             ap = status.get('ap_id')
             minute = at.replace(second=0)
-            match = inventories.get((ap, minute))
+            reuse = {}
             try:
                 if len(reporting_aps[minute]) > 1:
                     raise ValueError('Multiple reporting APs require mesh topology support')
-                if not match:
-                    raise ValueError('No matching AP v3 radio inventory for this minute')
-                inventory_id, report = match
-                view = _snapshot(status, report, identities)
-            except ValueError as exc:
+                if reporting_aps[minute]:
+                    inventory_id, report = _match(inventories[ap, minute],
+                                                  'Missing or conflicting AP v3 radio inventory')
+                    view = _snapshot(status, report, identities)
+                    verified = (minute, ap, inventory_id, _binding(view), raw_id)
+                else:
+                    # Only a real same-minute join can seed reuse. Never chain
+                    # inferred bindings, copy a peer list or create traffic.
+                    if not verified or verified[:2] != (minute-timedelta(minutes=1), ap):
+                        raise ValueError('No matching AP v3 radio inventory for this minute')
+                    start, _, inventory_id, binding, seed = verified
+                    view = _snapshot(status, records[inventory_id]['data'], identities)
+                    if _binding(view) != binding:
+                        raise ValueError('Radio binding changed since verified inventory')
+                    seen = core.archive_time(view['last_seen'])
+                    generated = core.epoch_iso(prov['forward_timing'].get('generated_epoch'))
+                    upper = core.parse_time(generated) if generated else at
+                    if seen < at-timedelta(seconds=10) or seen > min(upper, at+timedelta(seconds=10)):
+                        raise ValueError('AP status outside current reporting cycle')
+                    reuse = dict(inventory_source='prior_verified', inventory_minute_utc=start.isoformat(),
+                                 inventory_age_sec=int((at-start).total_seconds()),
+                                 inventory_verified_status_id=seed, traffic_report_available=False)
+            except (ValueError, TypeError) as exc:
+                verified = None
                 out['quality'].append(dict(point, kind='ap_topology_unresolved',
                                            source_record_id=raw_id, detail=str(exc)))
                 continue
@@ -152,6 +179,11 @@ def normalize(source, clips, records, out):
                         clock_basis='nms_status_boundary', repeated_last_seen=same,
                         archive_record_id=raw_id, inventory_record_id=inventory_id,
                         web_received_epoch=prov['forward_timing'].get('web_received_epoch'))
+            if reuse:
+                data.update(reuse)
+                out['quality'].append(dict(point, kind='ap_topology_inventory_reused',
+                                           source_record_id=rid, archive_record_id=raw_id,
+                                           inventory_record_id=inventory_id, **reuse))
             records[rid] = dict(record_id=rid, kind='status', session_id=source.session_id,
                                 session_uid=source.session_uid, data=data, synthetic=False,
                                 provenance=[p for _, p in occurrences])
