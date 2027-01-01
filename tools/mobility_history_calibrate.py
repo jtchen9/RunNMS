@@ -138,6 +138,12 @@ def wrap(deg):
 
 
 def run(path, traces, robot, mode, policy, trend_file):
+    if mode in ('fleet', 'fleet_save'):
+        if __package__:
+            from .maintenance.drivetrain import fleet
+        else:
+            from maintenance.drivetrain import fleet
+        return fleet(traces, json.loads(path.read_bytes()), save=mode == 'fleet_save')
     if mode not in ('analysis', 'calibration', 'maintenance', 'baseline'):
         raise ValueError('Unknown MODE')
     if min(policy['min_moves'], policy['min_angles']) < 1 or not 0 <= policy['distance_tolerance'] < 1 or policy['angle_tolerance_deg'] < 0:
@@ -264,4 +270,19 @@ if __name__ == '__main__':
     MODE = "calibration"  # analysis (read only), calibration, maintenance or baseline
     POLICY = dict(min_moves=16, distance_tolerance=0.03,
                   min_angles=5, angle_tolerance_deg=1.0, max_move_yaw_deg=2.0)
+    # MODE = "fleet"       # all five, preview only
+    # MODE = "fleet_save"  # stop NMS first, save only local maintenance
+    import argparse
+    parser = argparse.ArgumentParser()
+    fleet_options = parser.add_mutually_exclusive_group()
+    fleet_options.add_argument('--fleet', action='store_true')
+    fleet_options.add_argument('--fleet-save', action='store_true')
+    parser.add_argument('--trace', type=Path, action='append')
+    args = parser.parse_args()
+    if args.fleet or args.fleet_save:
+        MODE = 'fleet_save' if args.fleet_save else 'fleet'
+    if args.trace:
+        if MODE not in ('fleet', 'fleet_save'):
+            parser.error('--trace requires fleet mode')
+        HISTORY_FILES = args.trace
     run(CALIBRATION_FILE, HISTORY_FILES, ROBOT, MODE, POLICY, TREND_FILE)
