@@ -1,6 +1,6 @@
 """Offline NMS tool: select traces from the current setup and use Run Python File.
 Analysis and calibration calculate identical proposals. Only calibration offers
-one confirmed write. Use fresh observations after applying changes.
+a confirmed registry write. Stop NMS before saving local assessments. Use fresh observations after applying changes.
 Distance uses the median actual/requested ratio across flat and bump moves.
 Angular samples require robot evidence of executed legs. Unknown, recovered
 and mixed-direction legs never fit stop margins. A composite pre-turn is usable
@@ -138,8 +138,8 @@ def wrap(deg):
 
 
 def run(path, traces, robot, mode, policy, trend_file):
-    if mode not in ('analysis', 'calibration'):
-        raise ValueError('MODE must be analysis or calibration')
+    if mode not in ('analysis', 'calibration', 'maintenance', 'baseline'):
+        raise ValueError('Unknown MODE')
     if min(policy['min_moves'], policy['min_angles']) < 1 or not 0 <= policy['distance_tolerance'] < 1 or policy['angle_tolerance_deg'] < 0:
         raise ValueError('invalid policy')
     raw = path.read_bytes()
@@ -148,6 +148,13 @@ def run(path, traces, robot, mode, policy, trend_file):
     train = entry['drivetrain']
     if doc.get('schema_version') != 1 or train['model'] != 'balanced_timed_v2' or entry.get('production_loader_enabled') is not True:
         raise ValueError('expected enabled v2 calibration')
+    if __package__:
+        from .maintenance.drivetrain import assess
+    else:
+        from maintenance.drivetrain import assess
+    assess(traces, robot, entry, mode)
+    if mode in ('maintenance', 'baseline'):
+        return
     groups = defaultdict(list)
     for key, value in observations(traces, robot, train, policy.get('max_move_yaw_deg', 2.0)):
         groups[key].append(value)
@@ -254,7 +261,7 @@ if __name__ == '__main__':
     HISTORY_FILES = [Path(r"D:\Data\_Action\_RunNMS\mobilityTrace\output\mobility_trace.jsonl")]
     ROBOT = "twin-scout-charlie"
     # MODE = "analysis"  # analysis or calibration: both calculate every proposal
-    MODE = "calibration"  # analysis or calibration: both calculate every proposal
+    MODE = "calibration"  # analysis (read only), calibration, maintenance or baseline
     POLICY = dict(min_moves=16, distance_tolerance=0.03,
                   min_angles=5, angle_tolerance_deg=1.0, max_move_yaw_deg=2.0)
     run(CALIBRATION_FILE, HISTORY_FILES, ROBOT, MODE, POLICY, TREND_FILE)
