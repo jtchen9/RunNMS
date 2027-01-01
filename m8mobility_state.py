@@ -1222,9 +1222,10 @@ def process_s1_event(scanner: str, source: str, timer_token: Optional[str] = Non
                 _set_state(scanner, S7_STOPPED, "communication_timeout waiting for mobility report")
                 return s7stopped(scanner)
 
-            if _last_issued_source(scanner) == _GEOMETRY_RETRY:
+            if (_last_issued_source(scanner) in (_GEOMETRY_RETRY, *move2scan.CHECKS)
+                    or move2scan.current(scanner).get("recovery")):
                 _cancel_s1_timer(scanner)
-                _set_state(scanner, S7_STOPPED, "stationary geometry retry timed out")
+                _set_state(scanner, S7_STOPPED, "stationary or recovery command timed out")
                 return s7stopped(scanner)
 
             # No acceptable report has arrived in time -> dangerous.
@@ -1298,7 +1299,7 @@ def enter_s1waiting_report_on_report(scanner: str) -> Dict[str, Any]:
     # attempt and time. A camera retry cannot establish a motor stop.
     # Only an explicit Boolean from the motor driver authorizes isolation.
     confirmed = report.get("motor_stop_confirmed") is True
-    if report.get("last_command") != "mobility.report.location":
+    if report.get("last_command") != "mobility.report.location" or _short_report(report):
         config.r.hset(key_time(scanner), "matched_terminal_report", "1" if confirmed else "0")
     elif report.get("motor_stop_confirmed") is False:
         # A contradictory report (e.g. a busy robot) revokes old evidence.
@@ -1368,7 +1369,7 @@ def _s1_report_matches_expected_command(scanner: str) -> tuple[bool, str]:
         return False, "move2scan attempt mismatch"
     if "_m2s_token" in report_args:
         report_args = {k: v for k, v in report_args.items() if k not in ("_m2s_token", "_m2s_capture")}
-    if _last_issued_source(scanner) == _GEOMETRY_RETRY:
+    if _last_issued_source(scanner) in (_GEOMETRY_RETRY, *move2scan.CHECKS):
         # Compare timestamps from the same robot clock, even outside move2scan.
         try:
             previous = float(utility._hget(key_state(scanner), "geometry_previous_finished_ts", "0"))
@@ -1554,6 +1555,9 @@ def s2evaluating_policy(scanner: str) -> Dict[str, Any]:
     # ---------------------------------------------------------
     # Normal entry: evaluate latest report policy
     # ---------------------------------------------------------
+    guarded = _guarded_report(scanner, _load_report_json(scanner))
+    if guarded is not None:
+        return guarded
     result = _s2_evaluate_policy(scanner)
 
     transition_to = result["transition_to"]
@@ -1567,6 +1571,116 @@ def s2evaluating_policy(scanner: str) -> Dict[str, Any]:
         }
 
     return run_state_machine(scanner)
+
+def _guard_stop(scanner, reason):
+    _set_state(scanner, S7_STOPPED, reason)
+    return s7stopped(scanner)
+
+
+def _short_report(report):
+    return (report.get("last_command") in ("mobility.turn_move_turn.forward", "mobility.report.location")
+            and (report.get("motion_io") or {}).get("stationary_short_move") is True)
+
+
+def _reliable_pose(loc):
+    return bool(loc and loc.get("location_ok") is True
+                and str(loc.get("source", "")).startswith("apriltag")
+                and (loc.get("confidence") or {}).get("level") == "HIGH"
+                and all(type(loc.get(k)) in (float, int) and math.isfinite(loc[k])
+                        for k in ("x_m", "y_m", "heading_deg")))
+
+
+def _yaw_residual_ok(scanner, loc):
+    target = _load_planned(scanner)
+    if not _is_loc_ok(target):
+        return False
+    limit = min(.40, float(getattr(config, "MOBILITY_FIRST_CORRECTION_MAX_M", .30)))
+    return math.hypot(loc["x_m"] - target["x_m"], loc["y_m"] - target["y_m"]) <= limit
+
+
+def _guard_issue(scanner, report, source, angle=None):
+    action = "mobility.report.location" if angle is None else "mobility.turn"
+    args = {} if angle is None else {"angle_deg": angle}
+    utility._hset_many(key_state(scanner), {
+        "geometry_previous_finished_ts": str(report["last_command_finished_ts"]),
+    })
+    _save_last_issued_command(scanner, action=action, args=args)
+    _save_outgoing_command_preview(scanner, action=action, args=args, source=source)
+    _set_state(scanner, S1_WAITING_REPORT, source)
+    _start_s1_timer(scanner)
+    append_trace_event(event="mobility_guard_recovery", scanner=scanner,
+                       trace_id=_trace_active_id(scanner),
+                       data={"source": source, "action": action, "args": args})
+    return dict(status="retry", state=S1_WAITING_REPORT, detail=source)
+
+
+def _short_failure(scanner, report, source, ctx, reason):
+    # Only a no-drive capture can authorize a camera retry and then a turn.
+    # No fallback to a propagated pose or to an accident retry.
+    if (report.get("motor_stop_confirmed") is not True or not ctx
+            or _get_correction_counter(scanner) != 0
+            or not move2scan.active_scope(scanner, ctx)):
+        return _guard_stop(scanner, "recovery unavailable: " + reason)
+    if _short_report(report) and not ctx.get("recovery"):
+        return _guard_issue(scanner, report, move2scan.SHORT_CHECK)
+    if source == move2scan.SHORT_CHECK and ctx.get("recovery") == source:
+        # Neither the skipped move nor the retry drove the wheels. Only use
+        # the preceding measured pose to plan rotation, never to accept RSSI.
+        pose = _load_true(scanner)
+        if _reliable_pose(pose):
+            x, y = pose["x_m"], pose["y_m"]
+            preferred = lookup_preferred_direction(x_m=x, y_m=y)
+            if preferred.get("ok"):
+                angle = (float(preferred["preferred_heading_deg"]) - pose["heading_deg"] + 180) % 360 - 180
+                # Avoid the two-leg workaround for tiny heading changes.
+                from tools.preparation.route_truncation import path_conflict
+                if (30 <= abs(angle) <= 180
+                        and _is_path_clear_debug(x, y, x, y, exclude_scanner=scanner)[0]
+                        and not path_conflict(scanner, (x, y), (x, y))):
+                    return _guard_issue(scanner, report, move2scan.VISIBILITY, angle)
+    return _guard_stop(scanner, "stationary recovery exhausted: " + reason)
+
+
+def _guarded_report(scanner, report):
+    source = _last_issued_source(scanner)
+    ctx = move2scan.current(scanner)
+    code = report.get("last_error_code")
+    diag = report.get("motion_io") or {}
+    yaw = diag.get("forward_yaw") or {}
+    tripped = code == "FORWARD_YAW_EXCEEDED" or yaw.get("aborted") is True
+    if not (tripped or _short_report(report) or source in move2scan.CHECKS or ctx.get("recovery")):
+        return None
+    args = report.get("last_command_args") or {}
+    if (report.get("motor_stop_confirmed") is not True or not ctx
+            or not ctx.get("token") or args.get("_m2s_token") != ctx["token"]
+            or not move2scan.active_scope(scanner, ctx) or _site_macro_active(scanner)):
+        return _guard_stop(scanner, "motion guard: stop or registration not verified")
+    if tripped:
+        stops = diag.get("motor_stops") or []
+        if (code != "FORWARD_YAW_EXCEEDED" or yaw.get("aborted") is not True
+                or report.get("last_exec_status") != "error"
+                or type(yaw.get("signed_deg")) not in (float, int)
+                or not math.isfinite(yaw["signed_deg"]) or abs(yaw["signed_deg"]) < 25
+                or report.get("last_command") != "mobility.turn_move_turn.forward"
+                or args.get("move_profile", "default") != "default"
+                or diag.get("gyro_integration_valid") is not True or diag.get("faults")
+                or not stops or stops[-1].get("ok") is not True
+                or not 0 <= stops[-1].get("elapsed_ms", 999) <= 60
+                or _get_correction_counter(scanner) != 0 or ctx.get("recovery")):
+            return _guard_stop(scanner, "forward yaw: unsafe or already correcting")
+        if not move2scan.claim_yaw(scanner, ctx):
+            return _guard_stop(scanner, "repeated excessive forward yaw")
+        return _guard_issue(scanner, report, move2scan.YAW_CHECK)
+    if source in move2scan.CHECKS and ctx.get("recovery") != source:
+        return _guard_stop(scanner, "recovery context mismatch")
+    if code in ("NO_TAG_VISIBLE", "LOCATION_CAPTURE_FAIL"):
+        return _short_failure(scanner, report, source, ctx, code)
+    if code or report.get("last_exec_status") not in ("completed", "ok"):
+        return _guard_stop(scanner, "motion guard failure: " + str(code))
+    if not _latest_report_location_result_ok(scanner):
+        return _short_failure(scanner, report, source, ctx, "no valid camera result")
+    return None
+
 
 def _s2_evaluate_policy(scanner: str) -> Dict[str, Any]:
     report = _load_report_json(scanner)
@@ -2213,6 +2327,19 @@ def s3solving_true_location(scanner: str) -> Dict[str, Any]:
     )
 
     # ---------------------------------------------------------
+    report = _load_report_json(scanner)
+    source = _last_issued_source(scanner)
+    ctx = move2scan.current(scanner)
+    if _short_report(report) or source in move2scan.CHECKS or ctx.get("recovery"):
+        valid = loc.get("location_ok") is True and not loc.get("stationary_retry_required")
+        if not valid:
+            return _short_failure(scanner, report, source, ctx, str(loc.get("detail")))
+        if source == move2scan.YAW_CHECK:
+            if not _reliable_pose(loc) or _get_correction_counter(scanner) != 0:
+                return _guard_stop(scanner, "yaw recovery requires reliable stationary pose")
+            # S5 still applies its own confidence, residual and path gates.
+            if not _yaw_residual_ok(scanner, loc):
+                return _guard_stop(scanner, "yaw recovery exceeds first correction limit")
     if retry and not loc.get("location_ok"):
         _set_state(scanner, S7_STOPPED, "stationary localization exhausted: " + str(loc.get("detail")))
         return s7stopped(scanner)
