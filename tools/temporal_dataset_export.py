@@ -352,6 +352,8 @@ def build_archive_data(sources, clips):
         topology = temporal_ap_topology.normalize(s, session_clips, records, out)
         if topology['ap_topology_normalization'] == 'multi_ap_v3':
             topology['backhaul_direction_views'] = temporal_backhaul.normalize(s, records, out)
+            topology['backhaul'] = temporal_backhaul.integrate(
+                s, records, out, topology['backhaul_direction_views'])
         plan_status = _append_traffic_plan(out, s, clips)
         out['capabilities'].append(dict(planned_commands=plan_status,
             session_id=s.session_id,adapter='datalake-robot-association-v1',
@@ -413,4 +415,11 @@ def build_archive_data(sources, clips):
         disclosure='Real archive. AP v3 counters and point-in-time NMS AP snapshots where available. PPDU pairs unconfirmed.',
         application_inputs=['robot_associations','deliveries','observations','radio_observations','topology'],learner_inputs=[],
         unsupported=['directional backhaul accounting','wireless per-AC bytes','confirmed PPDU pairs'])
+    if any('backhaul' in cap for cap in out['capabilities']):
+        out['dataset']['disclosure'] += (
+            ' Directional backhaul evidence is embedded in topology. TX and RX observe one hop.'
+            ' Channel time is radio-wide. HTT fallback is conditional on measurement quality.')
+        unsupported = out['dataset']['unsupported']
+        unsupported.remove('directional backhaul accounting')
+        unsupported.append('end-to-end flow allocation across backhaul peers')
     return out

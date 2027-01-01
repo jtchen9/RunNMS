@@ -117,3 +117,110 @@ def normalize(source, records, out):
                 dominant_ac_mismatch=_different(tx, rx, 'dominant_ac'))
             count += 1
     return count
+
+
+def _check_endpoint(ep, node, side, observations, records):
+    """Validate joins before publishing. Missing evidence is allowed, wrong evidence is not."""
+    require = core.require
+    require(ep['ap_id'] == node['ap_id'] and ep['side'] == side
+            and ep['status_record_id'] == node['source_record_id'],
+            'Backhaul endpoint does not match status')
+    rid = ep.get('report_record_id')
+    if rid is None:
+        require(ep['quality'] == 'no_report' and not node['traffic_report_available']
+                and ep['bytes'] is None and ep['packets'] is None,
+                'Unexpected backhaul evidence without report')
+        return
+    require(node['traffic_report_available'] and rid == node['inventory_record_id']
+            and records[rid]['data']['ap_id'] == node['ap_id'], 'Wrong backhaul report')
+    if 'peer_index' in ep:
+        peer = records[rid]['data']['peers'][ep['peer_index']]
+        require(peer['peer_mac'] == ep['peer_mac'] and peer['radio'] == ep['radio']
+                and peer['peer_type'] == 'backhaul_ap', 'Wrong backhaul peer')
+
+    def reference(metric, oid, kind):
+        obs = observations.get(oid)
+        require(obs and obs['clip_id'] == node['clip_id'] and obs['source_record_id'] == rid
+                and obs['metric'] == metric and obs['ap_id'] == node['ap_id']
+                and obs['radio'] == ep['radio'] and obs['direction'] == 'ap_'+side
+                and obs['counting_point'] == kind
+                and (kind == 'radio_firmware' or obs.get('peer_mac') == ep['peer_mac']),
+                'Broken backhaul observation reference')
+        return obs
+
+    native = ep.get('observation_ids', {})
+    if ep['quality'] == 'valid':
+        require(set(native) == {'bytes', 'packets'}, 'Missing backhaul counters')
+    for metric, oid in native.items():
+        obs = reference(metric, oid, 'wireless')
+        require(obs['source_start_sec'] == node['source_offset_sec'], 'Wrong backhaul bin')
+        if ep['quality'] == 'valid':
+            require(obs['usable_for_learning'] and ep[metric] == obs['measurement']['value'],
+                    'Unverified backhaul counter')
+    for metric, oid in ep.get('minute_ppdu', {}).get('observation_ids', {}).items():
+        obs = reference(metric, oid, 'radio_firmware' if side == 'tx' else 'htt_peer')
+        require(obs['source_start_sec'] <= node['source_offset_sec'] < obs['source_end_sec'],
+                'Wrong backhaul PPDU minute')
+
+
+def integrate(source, records, out, expected):
+    """Index existing evidence within one session. No new traffic or airtime series."""
+    uid = source.session_uid
+    nodes = {(r['clip_id'], r['source_offset_sec'], r['ap_id']): r
+             for r in out['topology'] if r['session_uid'] == uid}
+    observations, channels, coverage = {}, {}, {}
+    seen = set()
+    for stream in ('observations', 'radio_observations'):
+        for row in out[stream]:
+            if row['session_uid'] != uid:
+                continue
+            oid = row['observation_id']
+            observations[oid] = row
+            if row['counting_point'] == 'channel_time':
+                key = (row['clip_id'], row['source_start_sec'], row['source_record_id'], row['radio'])
+                channels.setdefault(key, {})[row['metric']] = oid
+
+    for (clip, at, child), row in nodes.items():
+        link = row['upstream']
+        if link['kind'] != 'wireless_backhaul':
+            continue
+        parent = link['parent_ap']
+        upstream = nodes[clip, at, parent]
+        core.require(set(row['backhaul_directions']) == {'DL', 'UL'}, 'Incomplete direction views')
+        for direction, view in row['backhaul_directions'].items():
+            hop = view['hop_window_id']
+            core.require(hop not in seen, 'Duplicate backhaul hop window')
+            seen.add(hop)
+            ends = (upstream, row) if direction == 'DL' else (row, upstream)
+            for side, node in zip(('tx', 'rx'), ends):
+                ep = view[side]
+                is_parent = node is upstream
+                core.require(ep['peer_mac'] == link['child_sta_mac' if is_parent else 'parent_bssid']
+                             and ep['radio'] == link['parent_radio' if is_parent else 'child_radio'],
+                             'Endpoint identity conflicts with topology')
+                _check_endpoint(ep, node, side, observations, records)
+                refs = channels.get((clip, at, ep.get('report_record_id'), ep['radio']), {})
+                # Radio evidence is shared by peers. Never charge it per direction.
+                ep['channel_time_ids'] = refs
+            tx, rx = view['tx']['quality'], view['rx']['quality']
+            if tx == rx == 'valid':
+                state = 'both'
+            elif tx == 'valid' or rx == 'valid':
+                state = 'tx_only' if tx == 'valid' else 'rx_only'
+            elif 'partial' in (tx, rx) or 'clipped' in (tx, rx):
+                state = 'partial'
+            elif tx == rx == 'no_report':
+                state = 'no_report'
+            else:
+                state = 'unusable'
+            view['counter_coverage'] = state
+            key = (clip, parent, child, link['band'], direction)
+            counts = coverage.setdefault(key, dict(both=0, tx_only=0, rx_only=0,
+                                                   no_report=0, partial=0, unusable=0))
+            counts[state] += 1
+    core.require(len(seen) == expected, 'Backhaul view count mismatch')
+    return dict(version=1, evidence='topology.backhaul_directions',
+                accounting='one_hop_two_observations', channel_time_scope='radio',
+                counter_windows=[dict(clip_id=c, parent_ap=p, child_ap=a, band=b,
+                                      direction=d, **counts)
+                                 for (c, p, a, b, d), counts in sorted(coverage.items())])
