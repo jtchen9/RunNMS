@@ -17,6 +17,10 @@ FIELDS = ("forward_m", "backward_m", "cw_deg", "ccw_deg", "turn_motor_sec",
 log = logging.getLogger(__name__)
 
 
+def component_key(scanner, part):
+    return f"{config.KEY_PREFIX}maintenance:{scanner}:{part}"
+
+
 def cursor(scanner, uid):
     return f"{config.KEY_PREFIX}workload:{scanner}:{uid}"
 
@@ -65,7 +69,7 @@ def _save_report(scanner, item, history):
         if field.endswith("_count") and type(value) is not int:
             raise ValueError("Non-integer count")
     key = cursor(scanner, uid)
-    components = [f"{config.KEY_PREFIX}maintenance:{scanner}:{part}" for part in ("motor", "wheel")]
+    components = [component_key(scanner, part) for part in ("motor", "wheel")]
     for _ in range(8):
         with config.r.pipeline() as p:
             p.watch(key, *components)
@@ -87,7 +91,22 @@ def _save_report(scanner, item, history):
                 if min(delta.values()) < 0:
                     raise ValueError("Non-monotone workload")
                 now = utility.local_ts()
+                accumulated = {}
                 for part, component in zip(("motor", "wheel"), components):
+                    # The first replacement after this registration owns any
+                    # delayed increment. Keep the original snapshot immutable.
+                    retired = next((event for event in data.get("component_replacements", [])
+                                    if event["robot"] == scanner and part in event["parts"]
+                                    and uid in event["prior_cursors"]), None)
+                    if retired is not None:
+                        late = retired.setdefault("late_totals", {}).setdefault(part, {})
+                        base = retired["retired"][part] or {}
+                        record = dict(base, last_updated_at=now)
+                        for f, change in delta.items():
+                            late[f] = round(late.get(f, 0) + change, 6)
+                            record[f] = round(base.get(f, 0) + late[f], 6)
+                        accumulated[part] = record
+                        continue
                     # Import existing counters on first use, then rely on the file.
                     values = latest.get(part) or p.hgetall(component)
                     record = dict(started_at=values.get("started_at", now), last_updated_at=now)
@@ -97,7 +116,8 @@ def _save_report(scanner, item, history):
                         else:
                             record[f] = round(float(values.get(f, 0)) + change, 6)
                     latest[part] = record
-                row.update(sequence=seq, totals=totals, last_updated_at=now, accumulated=latest)
+                    accumulated[part] = record
+                row.update(sequence=seq, totals=totals, last_updated_at=now, accumulated=accumulated)
                 history.save_history(data)
             p.multi()
             for part, component in zip(("motor", "wheel"), components):
