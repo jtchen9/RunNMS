@@ -66,6 +66,22 @@ def _counter(x):
     return core.number(x) and x >= 0
 
 
+def _htt_fallback(group, entry, metric):
+    """Only the observed missing-survey case. Preserve the failed group verbatim."""
+    if (entry.get('source') != 'htt_cca_last_records' or group.get('valid') is not False
+            or group.get('reason') != 'read_failed' or group.get('counter_reset') is not False
+            or entry.get('status') != 'ok' or entry.get('spans') != 1
+            or not _counter(entry.get('duration_s')) or entry['duration_s'] <= 0):
+        return None
+    active, busy = entry.get('active_ms'), entry.get('busy_ms')
+    value = entry.get(metric)
+    if not (_counter(active) and _counter(busy) and 0 < active and busy <= active
+            and _counter(value) and value <= active):
+        return None
+    return dict(value=value, source=entry['source'], quality='unverified',
+                reason='window_ok_group_read_failed')
+
+
 def _shares(peer, side):
     """Audit minute TID coverage without allocating bytes or modifying measured counts."""
     tid = peer.get('tid_packets') or {}
@@ -270,6 +286,15 @@ class _Minute:
                            population=population, origin='measured',
                            counter_reset=q == 'reset', counter_group=group,
                            source=entry.get('source'))
+        if (identity['counting_point'] == 'channel_time' and not minute
+                and (self.raw.get('reporting_ap') or {}).get('role') == 'agent'):
+            candidate = _htt_fallback(group, entry, metric)
+            if candidate:
+                lo, hi = window['actual_start_utc'], window['actual_end_utc']
+                if lo and hi and core.parse_time(hi) > core.parse_time(lo):
+                    if not self.complete and i == min(self.grid):
+                        candidate['quality'] = 'partial'
+                    measurement['htt_fallback'] = candidate
         rid = self.record['record_id']
         report = self.data['report_id']
         stream = 'observations' if 'peer_mac' in identity else 'radio_observations'
@@ -291,6 +316,9 @@ class _Minute:
                        accounting_group_id=_id(series, report),
                        aggregation_rule='choose_native_bins_or_minute_total_never_both',
                        usable_for_learning=q == 'valid' and not clipped)
+            if clipped and measurement.get('htt_fallback'):
+                row['measurement'] = dict(measurement, htt_fallback=dict(
+                    measurement['htt_fallback'], quality='clipped'))
             if pair:
                 row.update(pair_id=_id(report, pair), population_match=False)
                 # Nominate a candidate only. RunPDT checks the other half and
@@ -455,7 +483,8 @@ def normalize(source, clips, records, out):
         # absent station never means zero traffic. Do not infer a serving AP.
         temporal_peer_windows.normalize_windows(raw, data, grid)
         for item in data['peers']:
-            if item['interface_role'] == 'payload' and not item['departed']:
+            eligible = item['interface_role'] == 'payload' or item.get('peer_type') == 'backhaul_ap'
+            if eligible and not item['departed']:
                 item['rx_chain_rssi'] = _payload_rssi(item, grid)
         data['gateway_windows'] = minute.gateway(identities)
         data['radios'] = [{k: radio.get(k) for k in

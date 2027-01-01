@@ -14,6 +14,7 @@ import zipfile
 import temporal_dataset_core as core
 import temporal_ap_v3
 import temporal_ap_topology
+import temporal_backhaul
 import ap_qos
 
 SCHEMA = 'autolab-temporal-dataset-v2'
@@ -349,6 +350,8 @@ def build_archive_data(sources, clips):
         qos = ap_qos.project(s, session_clips, save, out["quality"])
         projected = temporal_ap_v3.normalize(s, session_clips, records, out)
         topology = temporal_ap_topology.normalize(s, session_clips, records, out)
+        if topology['ap_topology_normalization'] == 'multi_ap_v3':
+            topology['backhaul_direction_views'] = temporal_backhaul.normalize(s, records, out)
         plan_status = _append_traffic_plan(out, s, clips)
         out['capabilities'].append(dict(planned_commands=plan_status,
             session_id=s.session_id,adapter='datalake-robot-association-v1',
