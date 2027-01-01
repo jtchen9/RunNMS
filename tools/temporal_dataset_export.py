@@ -407,7 +407,7 @@ def build_archive_data(sources, clips):
         'autolab:temporal:v2:'+core.canonical([site,experiment]))),site_id=site,experiment_id=experiment,
         synthetic=False,duration_sec=clips[-1]['dataset_end_sec'],time_unit='seconds',simulated_start=None,
         counts={k:len(out[k]) for k in (*STREAMS,*OPTIONAL_STREAMS,'quality')},
-        disclosure='Real archive. AP v3 counters and single-controller NMS snapshots where available. PPDU pairs unconfirmed.',
+        disclosure='Real archive. AP v3 counters and point-in-time NMS AP snapshots where available. PPDU pairs unconfirmed.',
         application_inputs=['robot_associations','deliveries','observations','radio_observations','topology'],learner_inputs=[],
-        unsupported=['multi-AP topology','wireless per-AC bytes','confirmed PPDU pairs'])
+        unsupported=['directional backhaul accounting','wireless per-AC bytes','confirmed PPDU pairs'])
     return out

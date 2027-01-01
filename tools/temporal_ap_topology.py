@@ -1,4 +1,4 @@
-"""I02-B. Point-in-time topology for a single archived v3 controller.
+"""I02-B. Point-in-time topology for archived v3 controllers and agents.
 
 A frame boundary is the NMS view time. last_seen is separate. Never synthesize
 an attachment from bytes, a planned command or a previous frame.
@@ -18,7 +18,7 @@ def _match(items, reason):
 
 def _interfaces(status, report):
     """Interface numbering is independent of ath12k physical radio numbering."""
-    radios = report['radios']
+    radios = report['radios'] if report else []
     result = []
     seen = set()
     for item in status.get('interfaces') or []:
@@ -32,6 +32,10 @@ def _interfaces(status, report):
         keys = ('channel', 'freq_mhz', 'channel_width_mhz')
         if not band or not all(core.number(item.get(k)) and item[k] > 0 for k in keys):
             raise ValueError('Incomplete interface channel configuration')
+        if report is None:
+            result.append(dict(item, radio=None, bssid=bssid, enabled=True,
+                               antenna_count=status.get('antenna_count')))
+            continue
         radio = _match([r for r in radios if (r.get('band') or '').lower() == band
                         and all(r.get(k) == item[k] for k in keys)
                         and item.get('radio', r['radio']) == r['radio']],
@@ -71,18 +75,23 @@ def _associations(status, interfaces, identities):
 
 def _snapshot(status, report, identities):
     ap = status['ap_id']
-    source = report['reporting_ap'] or {}
-    if (source.get('role') != 'controller' or status.get('backhaul_mac') != ''
-            or status.get('online') is False):
-        raise ValueError('Expected a single active controller without a wireless parent')
-    if not source.get('mac') or source['mac'].lower() != (status.get('mac') or '').lower():
-        raise ValueError('Status and report MAC mismatch')
+    parent = status.get('backhaul_mac')
+    if not isinstance(parent, str) or status.get('online') is False:
+        raise ValueError('Missing parent information or offline AP')
+    if report:
+        source = report['reporting_ap'] or {}
+        if source.get('role') != ('agent' if parent else 'controller'):
+            raise ValueError('Role and parent disagree')
+        if not source.get('mac') or source['mac'].lower() != (status.get('mac') or '').lower():
+            raise ValueError('Status and report MAC mismatch')
+    elif not parent:
+        raise ValueError('No verified controller inventory')
     if not status.get('last_seen'):
         raise ValueError('Missing AP last_seen')
     interfaces = _interfaces(status, report)
     return dict(ap_id=ap, interfaces=interfaces,
                 associations=_associations(status, interfaces, identities),
-                upstream=dict(kind='wired_gateway', basis='controller_without_wireless_parent'),
+                upstream=dict(kind='unresolved') if parent else dict(kind='wired_gateway', basis='controller_without_wireless_parent'),
                 last_seen=status['last_seen'])
 
 
@@ -92,10 +101,89 @@ def _binding(view):
                      for v in view['interfaces'])
 
 
+def _addresses(status, kind):
+    mapping = status.get('wireless_macs')
+    values = mapping.get(kind) if isinstance(mapping, dict) else None
+    if not isinstance(values, dict):
+        return {}
+    return {str(b).lower(): m.lower() for b, m in values.items()
+            if isinstance(m, str) and m and m != '00:00:00:00:00:00'}
+
+
+def _peer_seen(node, interface, mac, records):
+    """Minute-level corroboration only. A reused inventory carries no peers."""
+    if not node.get('traffic_report_available'):
+        return None
+    report = records[node['inventory_record_id']]['data']
+    return any(p.get('peer_type') == 'backhaul_ap' and not p.get('departed')
+               and p.get('peer_mac') == mac and p.get('radio') == interface['radio']
+               and p.get('freq_mhz') == interface['freq_mhz'] for p in report['peers'])
+
+
+def _resolve(nodes, records):
+    """Resolve one boundary only. Reject paths that cannot reach a verified root."""
+    bss = defaultdict(list)
+    sta = defaultdict(list)
+    for ap, node in nodes.items():
+        status = records[node['archive_record_id']]['data']
+        for band, mac in _addresses(status, 'backhaul_bss').items():
+            bss[mac].append((ap, band))
+        for band, mac in _addresses(status, 'backhaul_sta').items():
+            sta[mac].append((ap, band))
+
+    edges, errors = {}, {}
+    for ap, node in nodes.items():
+        if node['upstream']['kind'] == 'wired_gateway':
+            continue
+        status = records[node['archive_record_id']]['data']
+        target = status['backhaul_mac'].lower()
+        try:
+            parent, band = _match(bss[target], 'Missing or ambiguous parent BSSID')
+            child_mac = _addresses(status, 'backhaul_sta').get(band)
+            if not child_mac or sta[child_mac] != [(ap, band)]:
+                raise ValueError('Missing or ambiguous child STA address')
+            def endpoint(name):
+                return _match([i for i in nodes[name]['interfaces'] if i['band'].lower() == band],
+                              'Missing or ambiguous backhaul band')
+            tx, rx = endpoint(parent), endpoint(ap)
+            keys = ('channel', 'freq_mhz', 'channel_width_mhz')
+            if any(tx[k] != rx[k] for k in keys):
+                raise ValueError('Backhaul channel or width mismatch')
+            edges[ap] = dict(kind='wireless_backhaul', parent_ap=parent, child_ap=ap,
+                             parent_bssid=target, child_sta_mac=child_mac, band=band,
+                             parent_radio=tx['radio'], child_radio=rx['radio'],
+                             parent_status_id=nodes[parent]['archive_record_id'],
+                             parent_minute_peer_seen=_peer_seen(nodes[parent], tx, child_mac, records),
+                             child_minute_peer_seen=_peer_seen(node, rx, target, records),
+                             basis='parent_bssid_and_child_sta', **{k: tx[k] for k in keys})
+        except ValueError as exc:
+            errors[ap] = str(exc)
+
+    roots = [ap for ap, node in nodes.items() if node['upstream']['kind'] == 'wired_gateway']
+    if len(roots) > 1:
+        errors.update({ap: 'Multiple active controllers' for ap in roots})
+    for ap, node in nodes.items():
+        path = [ap]
+        while path[-1] in edges:
+            parent = edges[path[-1]]['parent_ap']
+            if parent in path:
+                errors[ap] = 'Backhaul cycle'
+                break
+            path.append(parent)
+        if path[-1] in errors:
+            errors.setdefault(ap, 'Unresolved ancestor')
+        if ap in errors:
+            node['upstream'] = dict(kind='unresolved', reason=errors[ap])
+        else:
+            if ap in edges:
+                node['upstream'] = edges[ap]
+            node['path_from_gateway'] = path[::-1]
+    return errors
+
+
 def normalize(source, clips, records, out):
     """Reuse only verified radio bindings for one adjacent minute. Keep stale APs in archive_ap_status."""
     inventories = defaultdict(list)
-    reporting_aps = defaultdict(set)
     frames = defaultdict(list)
     for rid, record in records.items():
         if record['session_uid'] != source.session_uid:
@@ -105,7 +193,6 @@ def normalize(source, clips, records, out):
             first = body['windows_10s'][0]
             start = core.parse_time(first['nominal_start_utc']) - timedelta(seconds=10*first['window'])
             inventories[body['ap_id'], start].append((rid, body))
-            reporting_aps[start].add(body['ap_id'])
         elif record['kind'] == 'archive_ap_status' and body.get('state') == 'active':
             for prov in record['provenance']:
                 clock = prov.get('forward_timing') or {}
@@ -113,16 +200,19 @@ def normalize(source, clips, records, out):
                 if stamp and clock.get('kind') == 'status' and clock.get('period_sec') == 10:
                     at = core.parse_time(stamp)
                     if at.second % 10 == 0 and not at.microsecond:
-                        frames[at].append((rid, prov))
+                        frames[at, body.get('ap_id') or ''].append((rid, prov))
 
     identities = _identities(source.identity)
+    mesh = len({ap for _, ap in frames if ap}) > 1
     total = repeated = 0
     for clip in clips:
         cid = clip['clip_id']
         previous = {}
-        verified = None
+        seeds = {}
+        grouped = defaultdict(dict)
+        rows = {}
         count = 0
-        for at, occurrences in sorted(frames.items()):
+        for (at, ap), occurrences in sorted(frames.items()):
             offset = (at-source.origin).total_seconds()
             if not clip['source_start_sec'] <= offset < clip['source_end_sec']:
                 continue
@@ -131,9 +221,9 @@ def normalize(source, clips, records, out):
             # Equal retries share the same raw status ID. Never pick a winner
             # between conflicting snapshots or collapse a mesh into one AP.
             ids = {rid for rid, _ in occurrences}
-            if len(ids) != 1:
-                verified = None
-                out['quality'].append(dict(point, kind='ap_topology_conflict',
+            if not ap or len(ids) != 1:
+                seeds.pop(ap, None)
+                out['quality'].append(dict(point, kind='ap_topology_conflict', ap_id=ap,
                                            archive_record_ids=sorted(ids)))
                 continue
             raw_id, prov = occurrences[0]
@@ -142,13 +232,16 @@ def normalize(source, clips, records, out):
             minute = at.replace(second=0)
             reuse = {}
             try:
-                if len(reporting_aps[minute]) > 1:
-                    raise ValueError('Multiple reporting APs require mesh topology support')
-                if reporting_aps[minute]:
+                verified = seeds.get(ap)
+                if inventories.get((ap, minute)):
                     inventory_id, report = _match(inventories[ap, minute],
                                                   'Missing or conflicting AP v3 radio inventory')
                     view = _snapshot(status, report, identities)
-                    verified = (minute, ap, inventory_id, _binding(view), raw_id)
+                    seeds[ap] = (minute, ap, inventory_id, _binding(view), raw_id)
+                elif mesh and (not verified or verified[0] != minute-timedelta(minutes=1)):
+                    inventory_id = None
+                    view = _snapshot(status, None, identities)
+                    reuse = dict(inventory_source='status_only', traffic_report_available=False)
                 else:
                     # Only a real same-minute join can seed reuse. Never chain
                     # inferred bindings, copy a peer list or create traffic.
@@ -167,7 +260,7 @@ def normalize(source, clips, records, out):
                                  inventory_age_sec=int((at-start).total_seconds()),
                                  inventory_verified_status_id=seed, traffic_report_available=False)
             except (ValueError, TypeError) as exc:
-                verified = None
+                seeds.pop(ap, None)
                 out['quality'].append(dict(point, kind='ap_topology_unresolved',
                                            source_record_id=raw_id, detail=str(exc)))
                 continue
@@ -181,9 +274,13 @@ def normalize(source, clips, records, out):
                         web_received_epoch=prov['forward_timing'].get('web_received_epoch'))
             if reuse:
                 data.update(reuse)
+            if inventory_id and reuse:
                 out['quality'].append(dict(point, kind='ap_topology_inventory_reused',
                                            source_record_id=rid, archive_record_id=raw_id,
                                            inventory_record_id=inventory_id, **reuse))
+            if mesh:
+                data.setdefault('traffic_report_available', True)
+                grouped[at][ap] = data
             records[rid] = dict(record_id=rid, kind='status', session_id=source.session_id,
                                 session_uid=source.session_uid, data=data, synthetic=False,
                                 provenance=[p for _, p in occurrences])
@@ -191,16 +288,32 @@ def normalize(source, clips, records, out):
                                         session_id=source.session_id, session_uid=source.session_uid,
                                         source_record_id=rid, boundary_context=False,
                                         interpretation='snapshot_only_no_assumed_hold'))
+            if mesh:
+                rows[rid] = out['topology'][-1]
             if same:
                 repeated += 1
                 out['quality'].append(dict(point, source_record_id=rid, kind='ap_repeated_last_seen'))
             if any(a['interface_role'] == 'unknown' for a in view['associations']):
                 out['quality'].append(dict(point, source_record_id=rid, kind='ap_unknown_station'))
             count += 1
+        if mesh:
+            for nodes in grouped.values():
+                errors = _resolve(nodes, records)
+                for ap, data in nodes.items():
+                    rid = 'status_' + data['report_id']
+                    rows[rid].update(data)
+                    if ap in errors:
+                        out['quality'].append(dict(clip_id=cid, kind='ap_parent_unresolved',
+                                                   source_record_id=rid, ap_id=ap, detail=errors[ap]))
+            for ap in sorted({name for nodes in grouped.values() for name in nodes}):
+                observed = sum(ap in nodes for nodes in grouped.values())
+                if observed * 10 < clip['duration_sec']:
+                    out['quality'].append(dict(clip_id=cid, kind='ap_topology_incomplete',
+                                               ap_id=ap, observed=observed))
         total += count
         if not count:
             out['quality'].append(dict(clip_id=cid, kind='ap_topology_unavailable'))
-        elif count*10 < clip['duration_sec']:
+        elif not mesh and count*10 < clip['duration_sec']:
             out['quality'].append(dict(clip_id=cid, kind='ap_topology_incomplete', observed=count))
-    return dict(ap_topology_normalization='single_v3_controller' if total else 'unavailable',
+    return dict(ap_topology_normalization=('multi_ap_v3' if mesh else 'single_v3_controller') if total else 'unavailable',
                 topology_snapshots=total, repeated_last_seen=repeated)
