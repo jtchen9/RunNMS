@@ -24,7 +24,7 @@ if __package__:
 else:
     from scan_purpose import report_purpose, scan_purpose
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 METHOD = "scheduled_settling_prior_status_v1"
 COLUMNS = "survey_id source_session_ref scan_id robot_id scan_time scan_time_original visit_id grid_id intended_x_m intended_y_m estimated_x_m estimated_y_m estimated_heading_deg location_mode distance_to_target_m interval_kind script_offset_s qualified exclusion_reason qualification_method ap_id radio_id band observation_status rssi_dbm bssid ssid channel_id center_frequency_mhz channel_width_mhz radio_settings_id tx_power_dbm tx_power_mode tx_power_reference radio_metadata_source radio_metadata_time scan_metadata_json observation_metadata_json".split()
 BANDS = {"2.4g": ("24G", "2.4GHz"), "5g": ("5G", "5GHz"), "6g": ("6G", "6GHz")}
@@ -397,6 +397,48 @@ def load_site(directory, cfg):
     return site, grid, indexed, restriction
 
 
+def normalized_pair_mw(row):
+    """Average both normalized antenna means in linear power, regardless of paired_samples."""
+    if row.get("normalization_status") != "normalized":
+        return None
+    try:
+        a, b = (float(row["normalized_RSSI_" + i]) for i in "01")
+        if not (math.isfinite(a) and math.isfinite(b)):
+            return None
+        mw = (10 ** (a / 10) + 10 ** (b / 10)) / 2
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return mw if math.isfinite(mw) and mw > 0 else None
+
+
+def coverage_counts(targets, required, covered):
+    """Count each target once across all visits, including targets with no visits."""
+    complete = partial = empty = 0
+    for gid in targets:
+        n = sum((gid, rid) in covered for rid in required)
+        if not n:
+            empty += 1
+        elif n == len(required):
+            complete += 1
+        else:
+            partial += 1
+    expected = len(targets) * len(required)
+    return dict(coverage_basis="normalized-dual-antenna-v1", target_points=len(targets),
+                complete_points=complete, partial_points=partial, empty_points=empty,
+                makeup_points=partial + empty, expected_grid_radio_pairs=expected,
+                covered_grid_radio_pairs=len(covered), missing_grid_radio_pairs=expected - len(covered))
+
+
+def record_coverage(row, covered, stats):
+    if str(row["qualified"]) != "1" or row["observation_status"] != "observed" or not row["grid_id"]:
+        return
+    if normalized_pair_mw(row) is None:
+        stats["rejected_normalized_observations"] += 1
+    else:
+        stats["accepted_normalized_observations"] += 1
+        covered.add((row["grid_id"], row["radio_id"]))
+
+
 def export_dataset(cfg: Settings):
     """Build one new ZIP. Fail without replacing any existing published output."""
     if (not cfg.expected_experiment or cfg.survey_id != cfg.expected_experiment
@@ -423,7 +465,7 @@ def export_dataset(cfg: Settings):
             shutil.copyfile(Path(cfg.site_directory) / name, root / "site" / name)
         write_json(root / "site/restrictions.json", restriction)
         write_json(root / "site/site.json", site)
-        stats = Counter()
+        stats = Counter(accepted_normalized_observations=0, rejected_normalized_observations=0)
         reasons = Counter()
         covered = set()
         source_sessions, settings, placements, ap_records = [], {}, {}, {}
@@ -658,8 +700,7 @@ def export_dataset(cfg: Settings):
                         writer.writerow(row)
                         stats["observations"] += 1
                         stats["observed" if observed else "invalid"] += 1
-                        if qualified and observed:
-                            covered.add((g["grid_id"], radio_id))
+                        record_coverage(row, covered, stats)
                     stats["scans"] += 1
                     stats["qualified_scans" if qualified else "excluded_scans"] += 1
                     reasons.update(exclusions)
@@ -692,10 +733,11 @@ def export_dataset(cfg: Settings):
         ap_config["ap_config_id"] = identity("apcfg_", ap_config)
         required = [r[2] for r in expected_radios]
         expected = {(g["grid_id"], rid) for g in grid if g["scan_target"] == "1" for rid in required}
+        covered.intersection_update(expected)
+        targets = {g["grid_id"] for g in grid if g["scan_target"] == "1"}
         missing = sorted(expected - covered)
         validation = {"status": "ok", "counts": dict(stats), "sessions": len(source_sessions), "exclusion_reasons": dict(reasons),
-                      "covered_grid_radio_pairs": len(covered), "expected_grid_radio_pairs": len(expected),
-                      "missing_grid_radio_pairs": len(missing), "covered_grid_points_any_radio": len({g for g, _ in covered}),
+                      **coverage_counts(targets, required, covered), "covered_grid_points_any_radio": len({g for g, _ in covered}),
                       "warnings": warnings}
         write_json(root / "validation/validation_report.json", validation)
         write_json(root / "validation/missing_coverage.json", [{"grid_id": g, "radio_id": r} for g, r in missing])
@@ -704,7 +746,7 @@ def export_dataset(cfg: Settings):
             "Locations use prior robot status at the scan timestamp, never batch upload time or future frames.\n"
             "Qualification uses scheduled settling, recent status, and target proximity; it does not certify stationary acquisition.\n"
             "Full source entries (including other APs/BH interfaces) are preserved in scan_metadata_json and original dataset-source ZIPs.\n"
-            "Only exact historical AP interface BSSIDs map to selected radios. No averaging or missing-RSSI floor is applied.\n"
+            "Coverage requires both normalized antenna values per radio across qualified visits. Only exact historical AP interface BSSIDs map to selected radios. No averaging or missing-RSSI floor is applied.\n"
             "Archive success does not itself certify experiment success or survey completeness.\n"
             "See manifest.json and validation/ for source selection, settings and coverage.\n", encoding="utf-8")
         manifest = {"schema_version": "radiomap-v2", "dataset_kind": "measured", "survey_id": cfg.survey_id,
@@ -712,7 +754,7 @@ def export_dataset(cfg: Settings):
                     "layout_version": site["layout"]["layout_version"], "restriction_version": site["restrictions"]["restriction_version"],
                     "grid_version": site["grid"]["grid_version"], "ap_config_id": ap_config["ap_config_id"],
                     "survey_title": cfg.survey_title, "survey_status": "complete" if expected and not missing else "partial",
-                    "survey_status_policy": METHOD, "collection_started_at": min(all_times).isoformat(), "collection_ended_at": max(all_times).isoformat(),
+                    "survey_status_policy": validation["coverage_basis"], "collection_started_at": min(all_times).isoformat(), "collection_ended_at": max(all_times).isoformat(),
                     "collection_time_basis": "original item.time; acquisition semantics unverified", "timezone": cfg.timezone_name,
                     "exported_at": datetime.now(cfg.tz()).isoformat(),
                     "source_sessions": source_sessions, "required_radio_ids": required, "ap_config": ap_config,
