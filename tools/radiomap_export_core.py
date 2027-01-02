@@ -24,7 +24,12 @@ if __package__:
 else:
     from scan_purpose import report_purpose, scan_purpose
 
-VERSION = "2.2.0"
+if __package__:
+    from . import radiomap_quality as quality
+else:
+    import radiomap_quality as quality
+
+VERSION = "2.3.0"
 METHOD = "scheduled_settling_prior_status_v1"
 COLUMNS = "survey_id source_session_ref scan_id robot_id scan_time scan_time_original visit_id grid_id intended_x_m intended_y_m estimated_x_m estimated_y_m estimated_heading_deg location_mode distance_to_target_m interval_kind script_offset_s qualified exclusion_reason qualification_method ap_id radio_id band observation_status rssi_dbm bssid ssid channel_id center_frequency_mhz channel_width_mhz radio_settings_id tx_power_dbm tx_power_mode tx_power_reference radio_metadata_source radio_metadata_time scan_metadata_json observation_metadata_json".split()
 BANDS = {"2.4g": ("24G", "2.4GHz"), "5g": ("5G", "5GHz"), "6g": ("6G", "6GHz")}
@@ -469,6 +474,7 @@ def export_dataset(cfg: Settings):
         reasons = Counter()
         covered = set()
         source_sessions, settings, placements, ap_records = [], {}, {}, {}
+        plans = {}
         all_times, selected_attempts, seen_scans = [], AttemptSelection(), {}
         warnings = ["Quality uses scheduled settling and prior status, not execution traces or confirmed stationary intervals.",
                     "Source scan timestamp acquisition semantics are not supplied; preserved as reported.",
@@ -507,6 +513,8 @@ def export_dataset(cfg: Settings):
                 measurements = archive.read("measurements.json", [])
                 if not frames:
                     raise ValueError("Dataset source contains no status frames")
+                with Path(spec.command_csv).open(encoding="utf-8-sig", newline="") as sheet:
+                    plans[session_ref] = quality.planned(sheet)
                 roster, commands = load_commands(spec.command_csv, cfg.macro_endpoints)
                 command_counts = {f["snapshot"].get("experiment", {}).get("command_count") for f in frames}
                 command_counts.discard(None)
@@ -623,6 +631,9 @@ def export_dataset(cfg: Settings):
                     metadata = {"source_archive": source_dir + "/dataset_source.zip", "source_measurement_id": batch["measurement_id"],
                                 "source_item_index": index, "source_batch_time": batch.get("time_local"),
                                 "source_report_id": monitor.get("report_id"),
+                                "trigger": monitor.get("trigger"), "restore_ok": monitor.get("restore_ok"),
+                                "monitor_status": monitor.get("status"),
+                                "dwell_seconds": ((monitor.get("capture_manifest") or {}).get("config") or {}).get("dwell_seconds"),
                                 **({"purpose": monitor["purpose"]} if "purpose" in monitor else {}),
                                 "capture_started_epoch": monitor.get("started_epoch"),
                                 "capture_completed_epoch": monitor.get("completed_epoch"),
@@ -691,6 +702,7 @@ def export_dataset(cfg: Settings):
                                "radio_metadata_source": "scan+ap_status" if interface else "unknown",
                                "radio_metadata_time": radio_time.isoformat() if radio_time else "",
                                "observation_metadata_json": canonical({"source_entry_ref": entry_source,
+                                   "first_epoch": entry.get("first_epoch"), "last_epoch": entry.get("last_epoch"),
                                    "absence_reason": "" if observed else ("invalid_signal" if entry else "expected_bssid_absent_scan_scope_unknown" if interface else "no_fresh_ap_bssid_mapping"),
                                    "mapping_policy": "exact historical AP.interfaces BSSID; no strongest-signal or BH fallback",
                                    "tx_power_mode_fallback": cfg.tx_power_mode})}
@@ -739,6 +751,12 @@ def export_dataset(cfg: Settings):
         validation = {"status": "ok", "counts": dict(stats), "sessions": len(source_sessions), "exclusion_reasons": dict(reasons),
                       **coverage_counts(targets, required, covered), "covered_grid_points_any_radio": len({g for g, _ in covered}),
                       "warnings": warnings}
+        with (root / "measurements.csv").open(encoding="utf-8", newline="") as rows:
+            report = quality.analyse(csv.DictReader(rows), plans, set(required), targets)
+        validation["measurement_quality"] = report["summary"]
+        write_json(root / "validation/measurement_quality.json", report)
+        (root / "validation/measurement_quality.md").write_text(
+            quality.markdown(report, cfg.survey_id, validation), encoding="utf-8")
         write_json(root / "validation/validation_report.json", validation)
         write_json(root / "validation/missing_coverage.json", [{"grid_id": g, "radio_id": r} for g, r in missing])
         (root / "README.md").write_text(
