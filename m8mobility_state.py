@@ -1295,6 +1295,14 @@ def enter_s1waiting_report_on_report(scanner: str) -> Dict[str, Any]:
         _set_state(scanner, S7_STOPPED, "missing mobility report at s1 entry")
         return s7stopped(scanner)
 
+    try:
+        from tools.movement_evidence import preserve
+        binding = utility._hget_json(key_state(scanner), "movement_binding_json")
+        preserve(config, scanner, binding, report)
+    except Exception:
+        import logging
+        logging.exception("Cannot preserve movement evidence for %s", scanner)
+
     # S1 already matched this report to the issued action, arguments,
     # attempt and time. A camera retry cannot establish a motor stop.
     # Only an explicit Boolean from the motor driver authorizes isolation.

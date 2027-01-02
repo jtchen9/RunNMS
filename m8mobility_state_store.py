@@ -246,6 +246,10 @@ def _save_outgoing_command_preview(scanner: str, action: str, args: Dict[str, An
     from tools.mechanical_workload import tag
     workload = tag(pipe, scanner, key_state(scanner),
                    source == "mobility" and _get_correction_counter(scanner) >= 0)
+    # Capture issuance scope atomically, including ordinary moves and corrections.
+    import uuid
+    binding = dict(workload, execution_id=uuid.uuid4().hex) if workload else {}
+    pipe.hset(key_state(scanner), "movement_binding_json", json.dumps(binding))
     from tools.move2scan import issue
     sync_fields = issue(pipe, scanner, action, source,
                         c5_pose=c5_pose if c5_pose and _load_true(scanner) == c5_pose else None)

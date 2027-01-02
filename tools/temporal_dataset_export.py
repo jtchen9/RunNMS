@@ -16,6 +16,7 @@ import temporal_ap_v3
 import temporal_ap_topology
 import temporal_backhaul
 import ap_qos
+import movement_evidence
 
 SCHEMA = 'autolab-temporal-dataset-v2'
 METADATA = ('dataset','clips','sources','quality','capabilities')
@@ -38,6 +39,9 @@ def write_package(path, data):
         raise FileExistsError('Move the previous output before rebuilding: '+str(path))
     members = {k+'.json':core.canonical(data[k]).encode() for k in METADATA}
     members.update({member:''.join(core.canonical(x)+'\n' for x in data[k]).encode() for k,member in (STREAMS | OPTIONAL_STREAMS).items() if k in data})
+    if data.get('movement_evidence'):
+        members['movement_evidence.jsonl'] = ''.join(
+            core.canonical(x)+'\n' for x in data['movement_evidence']).encode()
     manifest = dict(schema_version=SCHEMA,files=[dict(path=n,bytes=len(v),sha256=hashlib.sha256(v).hexdigest()) for n,v in sorted(members.items())])
     members['manifest.json'] = core.canonical(manifest).encode()
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -347,6 +351,9 @@ def build_archive_data(sources, clips):
                 out['validation_references'].append(dict(reference_id=digest([s.sha256,mi,ii]),session_id=s.session_id,
                      kind='iperf3_result',learner_input=False,data=session))
         session_clips = [c for c in clips if c['session_id'] == s.session_id]
+        events = movement_evidence.project(s, session_clips, save)
+        if events:
+            out.setdefault('movement_evidence', []).extend(events)
         qos = ap_qos.project(s, session_clips, save, out["quality"])
         projected = temporal_ap_v3.normalize(s, session_clips, records, out)
         topology = temporal_ap_topology.normalize(s, session_clips, records, out)
@@ -415,6 +422,9 @@ def build_archive_data(sources, clips):
         disclosure='Real archive. AP v3 counters and point-in-time NMS AP snapshots where available. PPDU pairs unconfirmed.',
         application_inputs=['robot_associations','deliveries','observations','radio_observations','topology'],learner_inputs=[],
         unsupported=['directional backhaul accounting','wireless per-AC bytes','confirmed PPDU pairs'])
+    if out.get('movement_evidence'):
+        out['dataset']['counts']['movement_evidence'] = len(out['movement_evidence'])
+        out['dataset']['application_inputs'].append('movement_evidence')
     if any('backhaul' in cap for cap in out['capabilities']):
         out['dataset']['disclosure'] += (
             ' Directional backhaul evidence is embedded in topology. TX and RX observe one hop.'

@@ -1198,6 +1198,12 @@ def _northbound_status_once(wifi_bssid: Optional[str] = None) -> Dict[str, Any]:
         traffic_events, traffic_event_ids = [], []
 
     snap = _build_status_snapshot(traffic_events=traffic_events)
+    batch = None
+    try:
+        from tools.movement_evidence import attach
+        batch = attach(config, snap)
+    except Exception:
+        logging.exception("Movement evidence retained")
 
     if wifi_bssid:
         snap["nms_status"]["assoc_bssid"] = wifi_bssid
@@ -1212,6 +1218,12 @@ def _northbound_status_once(wifi_bssid: Optional[str] = None) -> Dict[str, Any]:
         ok = False
         detail = f"post_status exception: {e}"
         cmds = []
+
+    if ok and batch:
+        try:
+            config.r.hdel(batch[0], *batch[1])
+        except Exception:
+            logging.exception("Movement evidence may be redelivered")
 
     if ok and traffic_event_ids:
         try:
