@@ -66,11 +66,12 @@ def _counter(x):
     return core.number(x) and x >= 0
 
 
-def _htt_fallback(group, entry, metric):
+def _htt_fallback(group, entry, metric, window):
     """Only the observed missing-survey case. Preserve the failed group verbatim."""
     if (entry.get('source') != 'htt_cca_last_records' or group.get('valid') is not False
             or group.get('reason') != 'read_failed' or group.get('counter_reset') is not False
-            or entry.get('status') != 'ok' or entry.get('spans') != 1
+            or entry.get('status') != 'ok' or type(entry.get('spans')) is not int
+            or entry['spans'] != 1
             or not _counter(entry.get('duration_s')) or entry['duration_s'] <= 0):
         return None
     active, busy = entry.get('active_ms'), entry.get('busy_ms')
@@ -78,8 +79,32 @@ def _htt_fallback(group, entry, metric):
     if not (_counter(active) and _counter(busy) and 0 < active and busy <= active
             and _counter(value) and value <= active):
         return None
-    return dict(value=value, source=entry['source'], quality='unverified',
-                reason='window_ok_group_read_failed')
+    # HTT duration can track active_ms even on a short startup read.
+    # Compare against the independent AP clock as well as the reported span.
+    try:
+        lo = core.parse_time(window['actual_start_utc'])
+        hi = core.parse_time(window['actual_end_utc'])
+        start = core.parse_time(window['start'])
+        end = core.parse_time(window['end'])
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if hi <= lo:
+        return None
+    elapsed_ms = (hi - lo).total_seconds() * 1000
+    reported_ms = entry['duration_s'] * 1000
+    result = dict(value=value, source=entry['source'], quality='unverified',
+                  reason='window_ok_group_read_failed')
+    # Keep rx_ms and tx_ms diagnostic only. Qualify active/busy together.
+    if metric in ('active_ms', 'busy_ms'):
+        if (abs((lo - start).total_seconds()) > 0.5 or abs((hi - end).total_seconds()) > 0.5
+                or not 9500 <= elapsed_ms <= 10500
+                or any(abs(active - duration) > duration * 0.05
+                       for duration in (elapsed_ms, reported_ms))):
+            result.update(quality='unavailable', reason='htt_window_duration_mismatch')
+        else:
+            result.update(quality='estimated', qualification='htt_active_busy_v1',
+                          elapsed_ms=elapsed_ms, active_tolerance_pct=5)
+    return result
 
 
 def _shares(peer, side):
@@ -288,13 +313,11 @@ class _Minute:
                            source=entry.get('source'))
         if (identity['counting_point'] == 'channel_time' and not minute
                 and (self.raw.get('reporting_ap') or {}).get('role') == 'agent'):
-            candidate = _htt_fallback(group, entry, metric)
+            candidate = _htt_fallback(group, entry, metric, window)
             if candidate:
-                lo, hi = window['actual_start_utc'], window['actual_end_utc']
-                if lo and hi and core.parse_time(hi) > core.parse_time(lo):
-                    if not self.complete and i == min(self.grid):
-                        candidate['quality'] = 'partial'
-                    measurement['htt_fallback'] = candidate
+                if not self.complete and i == min(self.grid):
+                    candidate['quality'] = 'partial'
+                measurement['htt_fallback'] = candidate
         rid = self.record['record_id']
         report = self.data['report_id']
         stream = 'observations' if 'peer_mac' in identity else 'radio_observations'
