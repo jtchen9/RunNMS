@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 
 VERSION = "2.1.0"
 METHOD = "scheduled_settling_prior_status_v1"
-COLUMNS = "survey_id survey_revision source_session_ref scan_id robot_id scan_time scan_time_original visit_id grid_id intended_x_m intended_y_m estimated_x_m estimated_y_m estimated_heading_deg location_mode distance_to_target_m interval_kind script_offset_s qualified exclusion_reason qualification_method ap_id radio_id band observation_status rssi_dbm bssid ssid channel_id center_frequency_mhz channel_width_mhz radio_settings_id tx_power_dbm tx_power_mode tx_power_reference radio_metadata_source radio_metadata_time scan_metadata_json observation_metadata_json".split()
+COLUMNS = "survey_id source_session_ref scan_id robot_id scan_time scan_time_original visit_id grid_id intended_x_m intended_y_m estimated_x_m estimated_y_m estimated_heading_deg location_mode distance_to_target_m interval_kind script_offset_s qualified exclusion_reason qualification_method ap_id radio_id band observation_status rssi_dbm bssid ssid channel_id center_frequency_mhz channel_width_mhz radio_settings_id tx_power_dbm tx_power_mode tx_power_reference radio_metadata_source radio_metadata_time scan_metadata_json observation_metadata_json".split()
 BANDS = {"2.4g": ("24G", "2.4GHz"), "5g": ("5G", "5GHz"), "6g": ("6G", "6GHz")}
 COLUMNS += ['RSSI_0', 'RSSI_1', 'normalized_RSSI_0', 'normalized_RSSI_1',
             'samples_0', 'samples_1', 'paired_samples', 'normalization_status']
@@ -159,10 +159,8 @@ class Settings:
     sessions: list[SessionInput]
     site_directory: Path
     output_zip: Path
-    survey_id: str  # Generate once, retain when publishing a later revision of this survey.
+    survey_id: str
     survey_title: str
-    survey_revision: int = 1
-    revision_reason: str = "Initial export"
     expected_site: str = "DemoRoom"
     expected_experiment: str = "RadioMapExportTest"
     ap_ids: tuple = ("AP1", "AP4", "AP5", "AP6")
@@ -395,9 +393,11 @@ def load_site(directory, cfg):
 
 def export_dataset(cfg: Settings):
     """Build one new ZIP. Fail without replacing any existing published output."""
-    uuid.UUID(cfg.survey_id)
-    if cfg.survey_revision < 1 or not cfg.sessions or not cfg.layout_assertion.strip():
-        raise ValueError("Need sessions, a positive revision, and a site/layout applicability assertion")
+    if (not cfg.expected_experiment or cfg.survey_id != cfg.expected_experiment
+            or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}", cfg.survey_id)):
+        raise ValueError("Use one URL-safe experiment name as survey_id")
+    if not cfg.sessions or not cfg.layout_assertion.strip():
+        raise ValueError("Need sessions, and a site/layout applicability assertion")
     if len(cfg.ap_ids) != len(set(cfg.ap_ids)) or not cfg.ap_ids:
         raise ValueError("Expected AP IDs must be nonempty and unique")
     for name in ("settling_seconds", "max_frame_age_seconds", "max_robot_age_seconds", "max_ap_age_seconds", "max_target_error_m"):
@@ -405,7 +405,7 @@ def export_dataset(cfg: Settings):
             raise ValueError(f"Invalid policy value: {name}")
     output = Path(cfg.output_zip)
     if output.exists():
-        raise FileExistsError(f"Output already exists: {output}. Use a new revision/path; existing datasets are never overwritten.")
+        raise FileExistsError(f"Output already exists: {output}. Use a new path; existing datasets are never overwritten.")
     site, grid, grid_index, restriction = load_site(cfg.site_directory, cfg)
     expected_radios = [(ap, band, f"{ap}_{suffix}", label) for ap in cfg.ap_ids for band, (suffix, label) in BANDS.items()]
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -589,7 +589,7 @@ def export_dataset(cfg: Settings):
                         metadata.update(move2scan=monitor["move2scan"],
                                         scan_time_basis="inline AX210 acquisition before AprilTag solve")
                     base = dict.fromkeys(COLUMNS, "")
-                    base.update(survey_id=cfg.survey_id, survey_revision=cfg.survey_revision, source_session_ref=session_ref,
+                    base.update(survey_id=cfg.survey_id, source_session_ref=session_ref,
                                 scan_id=scan_id, robot_id=robot, scan_time=when.isoformat(), scan_time_original=original_time,
                                 visit_id=f"{session_ref}/{robot}/{visit_row}", grid_id=g["grid_id"] if g else "",
                                 intended_x_m=target[0] if target else "", intended_y_m=target[1] if target else "",
@@ -698,8 +698,8 @@ def export_dataset(cfg: Settings):
             "Only exact historical AP interface BSSIDs map to selected radios. No averaging or missing-RSSI floor is applied.\n"
             "Archive success does not itself certify experiment success or survey completeness.\n"
             "See manifest.json and validation/ for source selection, settings and coverage.\n", encoding="utf-8")
-        manifest = {"schema_version": "radiomap-v1", "dataset_kind": "measured", "survey_id": cfg.survey_id,
-                    "survey_revision": cfg.survey_revision, "site_id": site["site_id"], "site_version": site["site_version"],
+        manifest = {"schema_version": "radiomap-v2", "dataset_kind": "measured", "survey_id": cfg.survey_id,
+                    "site_id": site["site_id"], "site_version": site["site_version"],
                     "layout_version": site["layout"]["layout_version"], "restriction_version": site["restrictions"]["restriction_version"],
                     "grid_version": site["grid"]["grid_version"], "ap_config_id": ap_config["ap_config_id"],
                     "survey_title": cfg.survey_title, "survey_status": "complete" if expected and not missing else "partial",
@@ -718,7 +718,6 @@ def export_dataset(cfg: Settings):
                     "measurement_method": {"model": "2D RSSI radio map", "receiver_antenna_height_m": None},
                     "public_provenance": {"site_display_name": site["public_display_name"], "dataset_description": cfg.survey_title,
                                           "collection_method": "Robot Wi-Fi scans merged from explicitly selected sessions", "experiment_labels": [cfg.expected_experiment], "limitations": warnings},
-                    "revision_history": [{"revision": cfg.survey_revision, "predecessor_revision": cfg.survey_revision - 1 or None, "reason": cfg.revision_reason}],
                     "expected_records": {"source_reports": stats["scans"], "observations": stats["observations"], "grid_points": len(grid), "expected_radios": len(required)},
                     "csv": {"encoding": "UTF-8", "delimiter": ",", "quoting": "RFC 4180", "line_ending": "CRLF", "header": COLUMNS, "null_representation": "empty scalar field"},
                     "notes": cfg.layout_assertion, "files": []}

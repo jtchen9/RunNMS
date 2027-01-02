@@ -44,8 +44,6 @@ class Settings:
     expected_experiment: str
     survey_title: str
     layout_assertion: str
-    survey_revision: int = 1
-    revision_reason: str = "Initial export"
     ap_ids: tuple = ("AP1", "AP4", "AP5", "AP6")
     timezone_name: str = "Asia/Taipei"
     utc_offset_hours: float = 8
@@ -302,22 +300,21 @@ def build_dataset(cfg: Settings, *, automatic=False):
         sessions.append((path, manifest, meta, command))
         print(f"Session {manifest['session_id']}, attempt {manifest['session_uid']}; state={meta.get('state', 'unknown')}; result={meta.get('final_result', 'unknown')}")
     if automatic:
-        identity = json.dumps([cfg.expected_site, cfg.expected_experiment], ensure_ascii=False)
-        survey_id = str(uuid.uuid5(uuid.UUID(cfg.site_id), identity))
+        survey_id = cfg.expected_experiment
         stem = re.sub(r"[^A-Za-z0-9_-]+", "_", cfg.expected_experiment).strip("_")[:80]
         cfg = replace(
             cfg, survey_id=survey_id, survey_title=cfg.expected_experiment,
             output_zip=workspace / f"__radiomap_{stem}.zip",
-            survey_revision=1,  # Required by the current ZIP schema; assigned on import in a later change.
-            revision_reason="Export from selected DataLake checkpoints",
         )
 
     if not cfg.layout_assertion.strip():
         raise ValueError("Confirm the site assets apply to the selected sessions in layout_assertion")
-    uuid.UUID(cfg.survey_id)
+    if (not cfg.expected_experiment or cfg.survey_id != cfg.expected_experiment
+            or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}", cfg.survey_id)):
+        raise ValueError("Use one URL-safe experiment name as survey_id")
     output = Path(cfg.output_zip).resolve()
     if output.exists():
-        hint = "Move the previous output ZIP out of the workspace." if automatic else "Use a new survey revision/output filename."
+        hint = "Move the previous output ZIP out of the workspace." if automatic else "Use a new output filename."
         raise FileExistsError(f"Output already exists: {output}. {hint}")
     if output.parent != (workspace if automatic else workspace / "output"):
         raise ValueError("Output ZIP must be inside the configured output directory")
@@ -344,7 +341,7 @@ def _export_selected(cfg, sessions, run, output):
         csv_path = folder / "CommandSheet.csv"; csv_path.write_bytes(command)
         specs.append(core.SessionInput(path, csv_path, manifest, meta))
     core_cfg = core.Settings(sessions=specs, site_directory=site, output_zip=output,
-        survey_id=cfg.survey_id, survey_title=cfg.survey_title, survey_revision=cfg.survey_revision, revision_reason=cfg.revision_reason,
+        survey_id=cfg.survey_id, survey_title=cfg.survey_title,
         expected_site=cfg.expected_site, expected_experiment=cfg.expected_experiment, ap_ids=cfg.ap_ids,
         timezone_name=cfg.timezone_name, utc_offset_hours=cfg.utc_offset_hours, settling_seconds=cfg.settling_seconds,
         max_frame_age_seconds=cfg.max_frame_age_seconds, max_robot_age_seconds=cfg.max_robot_age_seconds,
