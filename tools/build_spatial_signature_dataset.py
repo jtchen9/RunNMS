@@ -13,6 +13,11 @@ import tempfile
 import uuid
 from zipfile import ZIP_DEFLATED, ZipFile
 
+if __package__:
+    from .scan_purpose import report_purpose, scan_purpose
+else:
+    from scan_purpose import report_purpose, scan_purpose
+
 SCHEMA = "autolab-spatial-dataset-v1"
 METHOD = "rx-chain-linear-mean-over-archived-total-reference-v1"
 BANDS = ("2.4G", "5G", "6G")
@@ -136,6 +141,8 @@ def extract_scans(rows, source, bindings, slots):
             raise ValueError("Measurement source identity mismatch")
         for item in (measurement.get("raw") or {}).get("items", []):
             report = item.get("monitor_report") or {}
+            if "purpose" in report:
+                scan_purpose(report)
             if not report.get("report_id"):
                 continue
             robot, rid = item["scanner"], report["report_id"]
@@ -164,6 +171,10 @@ def extract_scans(rows, source, bindings, slots):
         evidence = report.get("move2scan")
         if "move2scan" in report and not isinstance(evidence, dict):
             raise ValueError(f"Invalid move2scan evidence: {rid}")
+        # Drop the entire group, including evidence rows, before deriving slots.
+        # The original report remains in the DataLake source archive.
+        if report_purpose(rec["report"] for rec in records) == "warmup":
+            continue
         matches = defaultdict(list)
         for rec in records:
             for n, entry in enumerate(rec["entries"]):
@@ -236,7 +247,7 @@ def build_dataset(source_paths, output, *, ap_ids, layout_revision):
             scans.append(scan)
             records.extend(parts)
     if not scans:
-        raise ValueError("No archived AX210 scan parts found")
+        raise ValueError("No measurement scans remain after warm-up exclusion")
     scans.sort(key=lambda x: (x["capture_completed_at"] is None, x["capture_completed_at"] or "",
                               x["source_id"], x["robot_id"], x["scan_id"]))
     counts = {"sources": len(sources), "scans": len(scans), "source_records": len(records)}

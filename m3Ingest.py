@@ -6,6 +6,7 @@ import json
 import math
 import time
 import re
+from tools.scan_purpose import scan_purpose
 from tools.ap_power_normalization import BeaconCatalog, normalize_measurements
 
 from fastapi import APIRouter, Body, HTTPException, Request
@@ -46,6 +47,7 @@ def validate(report):
     rows = m.get('entries')
     if not isinstance(rows, list) or len(rows) > 3000 or any(not isinstance(r, dict) for r in rows):
         raise ValueError('Invalid measurement entries')
+    scan_purpose(report)
     dumps(report)  # Reject NaN/infinity anywhere, including nested statistics.
     return report
 
@@ -201,7 +203,7 @@ def accept(report, scanner, config, received_at, *, timing=None):
     # Prefix distinguishes new queue objects from historical raw entry lists.
     payloads = [dumps({'schema': SCHEMA, 'item': p}) for p in parts]
     timing_fields = {k: report[k] for k in (
-        'trigger', 'scheduled_epoch', 'started_epoch', 'completed_epoch',
+        'trigger', 'purpose', 'scheduled_epoch', 'started_epoch', 'completed_epoch',
         'generated_epoch', 'survey_timing') if k in report}
     if timing is not None:
         timing_fields['transport_timing'] = timing

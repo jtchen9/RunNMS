@@ -19,6 +19,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
+if __package__:
+    from .scan_purpose import report_purpose, scan_purpose
+else:
+    from scan_purpose import report_purpose, scan_purpose
+
 VERSION = "2.1.0"
 METHOD = "scheduled_settling_prior_status_v1"
 COLUMNS = "survey_id source_session_ref scan_id robot_id scan_time scan_time_original visit_id grid_id intended_x_m intended_y_m estimated_x_m estimated_y_m estimated_heading_deg location_mode distance_to_target_m interval_kind script_offset_s qualified exclusion_reason qualification_method ap_id radio_id band observation_status rssi_dbm bssid ssid channel_id center_frequency_mhz channel_width_mhz radio_settings_id tx_power_dbm tx_power_mode tx_power_reference radio_metadata_source radio_metadata_time scan_metadata_json observation_metadata_json".split()
@@ -40,6 +45,7 @@ def merge_monitor_records(records):
         key = (item.get('scanner'), rid)
         grouped.setdefault(key, []).append(record)
     for key, pieces in grouped.items():
+        report_purpose(piece[3]['monitor_report'] for piece in pieces)
         first = pieces[0]
         parts, part_locations = {}, {}
         expected = first[3]['monitor_report'].get('parts', 1)
@@ -535,6 +541,8 @@ def export_dataset(cfg: Settings):
                     estimated = (numeric(loc.get("x")), numeric(loc.get("y")))
                     distance = math.dist(estimated, target) if target and None not in estimated and not context_error else None
                     exclusions = []
+                    if scan_purpose(monitor) == "warmup":
+                        exclusions.append("warmup")
                     if sync and monitor["move2scan"]["outcome"] == "intermediate":
                         exclusions.append("move2scan_intermediate_attempt")
                     if monitor:
@@ -573,6 +581,7 @@ def export_dataset(cfg: Settings):
                     metadata = {"source_archive": source_dir + "/dataset_source.zip", "source_measurement_id": batch["measurement_id"],
                                 "source_item_index": index, "source_batch_time": batch.get("time_local"),
                                 "source_report_id": monitor.get("report_id"),
+                                **({"purpose": monitor["purpose"]} if "purpose" in monitor else {}),
                                 "capture_started_epoch": monitor.get("started_epoch"),
                                 "capture_completed_epoch": monitor.get("completed_epoch"),
                                 "source_session_uid": uid, "source_experiment_id": cfg.expected_experiment,

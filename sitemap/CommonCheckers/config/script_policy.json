@@ -371,7 +371,8 @@
         "numeric_ranges": {}
       },
       "scan.once": {
-        "allowed_keys": [],
+        "allowed_keys": ["purpose"],
+        "string_enums": {"purpose": ["measurement", "warmup"]},
         "required_keys": [],
         "numeric_ranges": {}
       }
